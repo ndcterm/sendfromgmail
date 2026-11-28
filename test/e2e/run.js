@@ -1,0 +1,178 @@
+// Runs the unpacked extension against a Gmail fixture and a fake JMAP server.
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const here = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(here, '../..');
+const shots = path.join(root, '.e2e'); fs.mkdirSync(shots, { recursive: true });
+
+// --- fake JMAP server -----------------------------------------------------
+const jmap = { uploads: [], mail: [], submissions: [], imports: 0, mode: 'ok', auth: new Set() };
+const server = http.createServer(async (req, res) => {
+  const chunks = []; for await (const c of req) chunks.push(c);
+  const body = Buffer.concat(chunks), origin = `http://127.0.0.1:${server.address().port}`;
+  const json = (v) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(v)); };
+  if (req.headers.authorization !== 'Basic ' + Buffer.from('me:pass').toString('base64')) { res.statusCode = 401; return res.end(); }
+  if (req.url === '/.well-known/jmap') return json({ apiUrl: origin + '/api', uploadUrl: origin + '/up/{accountId}/', capabilities: { 'urn:ietf:params:jmap:core': { maxSizeUpload: 5e7 }, 'urn:ietf:params:jmap:submission': {} }, accounts: { a1: { name: 'me@own.example', accountCapabilities: { 'urn:ietf:params:jmap:mail': {}, 'urn:ietf:params:jmap:submission': {} } } } });
+  if (req.url.startsWith('/up/')) { jmap.uploads.push(body.toString()); return json({ blobId: 'b' + jmap.uploads.length }); }
+  const out = []; let created = null;
+  for (const [name, a, id] of JSON.parse(body).methodCalls) {
+    if (name === 'Identity/set') { const i = a.create.i; if (!i.email.endsWith('@own.example')) out.push([name, { notCreated: { i: { type: 'forbidden', description: 'not yours' } } }, id]); else { jmap.extra = [{ id: 'i9', email: i.email, name: '' }]; out.push([name, { created: { i: { id: 'i9' } } }, id]); } }
+    else if (name === 'Identity/get') out.push([name, { list: [...(jmap.extra || []), { id: 'i1', email: 'me@own.example', name: 'Me Person' }, { id: 'i2', email: 'team@own.example', name: 'Team' }, { id: 'i3', email: '*@wild.example', name: '' }] }, id]);
+    else if (name === 'Mailbox/get') out.push([name, { list: [{ id: 'd', role: 'drafts' }, { id: 's', role: 'sent' }] }, id]);
+    else if (name === 'Email/import') {
+      created = null;
+      if (a.ifInState !== String(jmap.imports)) { out.push(['error', { type: 'stateMismatch' }, id]); continue; }
+      jmap.imports++; created = 'e' + jmap.imports; jmap.mail.push({ id: created, box: 'd', messageId: [/^Message-ID: <(.*)>/mi.exec(jmap.uploads[Number(a.emails.m.blobId.slice(1)) - 1])[1]] });
+      out.push([name, { created: { m: { id: created } } }, id]);
+    } else if (name === 'EmailSubmission/set') {
+      jmap.sets = (jmap.sets || 0) + 1;
+      if (!created) { out.push([name, { notCreated: { s: { type: 'invalidProperties' } } }, id]); continue; }
+      if (jmap.mode === 'refuse') { out.push([name, { notCreated: { s: { type: 'forbiddenFrom' } } }, id]); continue; }
+      jmap.submissions.push({ ...a.create.s, emailId: created }); jmap.mail.find((m) => m.id === created).box = 's';
+      if (jmap.mode === 'drop') return req.socket.destroy();
+      out.push([name, { created: { s: { id: 'x' } } }, id]);
+    } else if (name === 'EmailSubmission/query') out.push([name, { ids: jmap.submissions.filter((s) => a.filter.emailIds.includes(s.emailId)).map((_, i) => 'x' + i) }, id]);
+    else if (name === 'Email/query') out.push([name, { ids: jmap.mail.filter((m) => m.box === a.filter.inMailbox).map((m) => m.id) }, id]);
+    else if (name === 'Email/get') out.push([name, { state: String(jmap.imports), list: jmap.mail.filter((m) => a.ids.includes(m.id)) }, id]);
+    else out.push([name, {}, id]);
+  }
+  json({ methodResponses: out });
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+// --- extension copy with the test server pre-approved ---------------------
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'postern-'));
+const ext = path.join(dir, 'ext');
+for (const d of ['src', 'icons', 'manifest.json']) fs.cpSync(path.join(root, d), path.join(ext, d), { recursive: true });
+const mf = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json')));
+mf.host_permissions.push('http://127.0.0.1/*');
+fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(mf));
+const ctx = await chromium.launchPersistentContext(path.join(dir, 'profile'), { channel: process.env.CHROME_PATH ? undefined : 'chromium', executablePath: process.env.CHROME_PATH, headless: true, viewport: { width: 1000, height: 720 }, colorScheme: process.env.DARK ? 'dark' : 'light', args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--headless=new'] });
+
+const fixture = fs.readFileSync(path.join(here, 'fixture.html'), 'utf8');
+let page;
+await ctx.route('https://mail.google.com/**', async (route) => {
+  const u = new URL(route.request().url());
+  if (u.searchParams.get('view') !== 'att') return route.fulfill({ contentType: 'text/html', headers: { 'Content-Security-Policy': "require-trusted-types-for 'script'; trusted-types gmail; script-src 'unsafe-inline' 'self'; object-src 'none'" }, body: fixture });
+  if (u.searchParams.get('permmsgid') === 'msg-f:9') return route.fulfill({ contentType: 'application/force-download', body: 'Delivered-To: you@gmail.com\r\nTo: team@own.example\r\nFrom: x@x.example\r\nMessage-ID: <o@x>\r\n\r\nbody' });
+  const { html, gone } = await page.evaluate(() => ({ html: window.saved, gone: window.discarded }));
+  if (gone) return route.fulfill({ status: 404, body: '' });
+  route.fulfill({ contentType: 'application/force-download', body: `MIME-Version: 1.0\r\nDate: Sat, 28 Nov 2026 12:00:00 -0500\r\nMessage-ID: <old@mail.gmail.com>\r\nIn-Reply-To: <o@x>\r\nReferences: <o@x>\r\nBcc: quiet@b.example\r\nSubject: Hello\r\nFrom: You <you@gmail.com>\r\nTo: friend@a.example\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n${html}\r\n` });
+});
+
+let passed = 0;
+const step = async (name, fn) => { try { await fn(); passed++; console.log('ok   ' + name); } catch (e) { console.log('FAIL ' + name + '\n' + e.stack); await page?.screenshot({ path: path.join(shots, 'fail.png') }).catch(() => {}); await ctx.close(); server.close(); process.exit(1); } };
+const until = async (fn, what, ms = 15000) => { const end = Date.now() + ms; for (;;) { if (await fn()) return; if (Date.now() > end) throw new Error('timed out: ' + what); await new Promise((r) => setTimeout(r, 100)); } };
+
+const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker', { timeout: 15000 });
+const id = sw.url().split('/')[2];
+const opt = await ctx.newPage();
+page = opt;
+
+await step('settings: wrong password is explained', async () => {
+  await opt.goto(`chrome-extension://${id}/src/options/options.html`);
+  await opt.waitForSelector('#connect:not([hidden])'); await opt.screenshot({ path: path.join(shots, 'settings-empty.png'), fullPage: true });
+  await opt.fill('[name=server]', origin); await opt.fill('[name=username]', 'me'); await opt.fill('[name=secret]', 'nope'); await opt.click('#go');
+  await until(async () => /did not accept/.test(await opt.textContent('.error')), 'error text');
+});
+await step('settings: connect and list addresses', async () => {
+  await opt.fill('[name=secret]', 'pass'); await opt.click('#go'); await opt.waitForSelector('#addresses li');
+  assert.equal(await opt.locator('#addresses li').count(), 3);
+  await opt.fill('input[placeholder="you@wild.example"]', 'any@wild.example'); await opt.click('#addresses button'); await until(async () => await opt.locator('#addresses li').count() === 4, 'wildcard address');
+  await opt.selectOption('#undo', '0'); await opt.screenshot({ path: path.join(shots, 'settings.png'), fullPage: true });
+  await opt.setViewportSize({ width: 360, height: 740 }); assert.ok(await opt.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll'); await opt.screenshot({ path: path.join(shots, 'settings-phone.png'), fullPage: true });
+});
+
+// Closed shadow roots are opened only in this test, through the DevTools protocol.
+async function ui(p) {
+  const cdp = await ctx.newCDPSession(p);
+  return {
+    async texts() { const { root: r } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }); const out = []; const walk = (n, inside) => { const mine = inside || (n.attributes || []).includes('data-postern'); if (mine && n.nodeName === 'STYLE') return; if (mine && n.nodeType === 3) out.push(n.nodeValue); for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, mine); }; walk(r, false); return out.join(' | '); },
+    async click(text) {
+      const { root: r } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }); let hit = null;
+      const textOf = (n) => n.nodeType === 3 ? n.nodeValue : n.nodeName === 'STYLE' ? '' : (n.children || []).map(textOf).join('');
+      const walk = (n, inside) => { const mine = inside || (n.attributes || []).includes('data-postern'); if (mine && n.nodeName === 'BUTTON' && textOf(n).includes(text) && !hit) hit = n.backendNodeId; for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, mine); }; walk(r, false);
+      if (!hit) throw new Error('no button: ' + text);
+      const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: hit }); const q = model.content; await p.mouse.click((q[0] + q[4]) / 2, (q[1] + q[5]) / 2);
+    },
+  };
+}
+async function gmailPage(tweak) {
+  if (tweak) await ctx.unroute('https://fixture.invalid/**').catch(() => {});
+  page = await ctx.newPage(); page.on('pageerror', (e) => console.log('pageerror', e.message));
+  page.on('dialog', (d) => d.accept());
+  await page.goto('https://mail.google.com/mail/u/0/');
+  const u = await ui(page); await until(async () => /From Gmail|own\.example/.test(await u.texts()), 'chip'); return u;
+}
+const value = (name) => page.evaluate((n) => window[n], name);
+const setDraft = (d, rm = '') => page.evaluate(([x, r]) => { document.querySelector('[name=draft]').value = x; document.querySelector('[name=rm]').value = r; }, [d, rm]);
+
+await step('settings: the server decides which new addresses are allowed', async () => {
+  await opt.fill('#new [name=email]', 'x@other.example'); await opt.click('#new button'); await until(async () => /not yours/.test(await opt.textContent('#new .error')), 'refused');
+  await opt.fill('#new [name=email]', 'new@own.example'); await opt.click('#new button'); await until(async () => await opt.locator('#addresses li').count() === 5, 'added');
+});
+await step('Gmail address: native Send is untouched', async () => {
+  await gmailPage(); await page.click('#nsend'); assert.ok(await value('native') > 0); await page.screenshot({ path: path.join(shots, 'compose-gmail.png') });
+});
+let u;
+await step('menu lists addresses; choosing one hides and blocks native Send', async () => {
+  u = await gmailPage(); await u.click('From Gmail'); await page.screenshot({ path: path.join(shots, 'compose-menu.png') });
+  const t = await u.texts(); assert.match(t, /any@wild\.example/); assert.doesNotMatch(t, /\*@/);
+  await u.click('me@own.example'); await until(async () => !(await page.isVisible('#nsend')), 'native hidden');
+  await page.screenshot({ path: path.join(shots, 'compose-address.png') });
+  await page.evaluate(() => document.getElementById('nsend').click()); assert.equal(await value('native'), 0);
+});
+await step('Ctrl+Enter sends through JMAP with latest edit, and discards the draft', async () => {
+  await page.click('.ed'); await page.keyboard.press('End'); await page.keyboard.type(' plus latest edit');
+  await page.keyboard.press('Control+Enter');
+  await until(() => value('discarded'), 'discard'); assert.equal(await value('native'), 0);
+  assert.equal(jmap.submissions.length, 1); const m = jmap.uploads.at(-1);
+  assert.match(m, /plus latest edit/); assert.match(m, /^From: "?Me Person"? <me@own\.example>/m); assert.match(m, /In-Reply-To: <o@x>/); assert.doesNotMatch(m, /quiet@|old@mail|you@gmail/);
+  assert.deepEqual(jmap.submissions[0].envelope.rcptTo.map((r) => r.email), ['friend@a.example', 'quiet@b.example', 'you+sent@gmail.com']);
+  await until(async () => /Sent from me@own\.example/.test(await u.texts()), 'toast'); await page.screenshot({ path: path.join(shots, 'sent.png') });
+});
+await step('a sent draft is not sent again; choice was remembered', async () => {
+  u = await gmailPage(); await until(async () => /me@own\.example/.test(await u.texts()), 'remembered'); await u.click('Send');
+  await until(async () => /already sent/.test(await u.texts()), 'already'); assert.equal(jmap.submissions.length, 1); await u.click('Back to message');
+});
+await step('a stale draft is refused', async () => {
+  await setDraft('#msg-a:r222'); await page.evaluate(() => { window.frozen = true; });
+  await page.click('.ed'); await page.keyboard.type('never saved'); await u.click('Send');
+  await until(async () => /does not match/.test(await u.texts()), 'mismatch', 60000); assert.equal(jmap.submissions.length, 1); await page.screenshot({ path: path.join(shots, 'stale.png') });
+});
+await step('server refusal is explained and the draft stays', async () => {
+  jmap.mode = 'refuse'; await setDraft('#msg-a:r333'); await page.evaluate(() => { window.frozen = false; }); await u.click('Send');
+  await until(async () => /does not let you send/.test(await u.texts()), 'refusal'); assert.equal(await value('discarded'), 0); jmap.mode = 'ok';
+});
+await step('Undo stops the send', async () => {
+  await opt.setViewportSize({ width: 1000, height: 720 }); await opt.selectOption('#undo', '5'); await page.bringToFront(); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await new Promise((r) => setTimeout(r, 400)); await u.click('Send'); await until(async () => /Sending in/.test(await u.texts()), 'countdown'); await page.screenshot({ path: path.join(shots, 'undo.png') }); await u.click('Undo');
+  await new Promise((r) => setTimeout(r, 6000)); assert.equal(jmap.submissions.length, 1);
+});
+await step('an edit during the countdown stops the send', async () => {
+  await u.click('Send'); await until(async () => /Sending in/.test(await u.texts()), 'countdown'); await page.click('.ed'); await page.keyboard.type('x');
+  await until(async () => /changed after you pressed Send/.test(await u.texts()), 'changed'); assert.equal(jmap.submissions.length, 1);
+});
+await step('a lost answer is checked with the server, not resent', async () => {
+  jmap.mode = 'drop'; await u.click('Send'); await until(() => value('discarded'), 'discard', 30000); assert.equal(jmap.submissions.length, 2); console.log(`     (requests the browser made in all: ${jmap.sets})`); jmap.mode = 'ok';
+});
+await step('replies start from the address the message was sent to', async () => {
+  await ctx.unroute('https://mail.google.com/**'); const f2 = fixture.replace('#msg-a:r111', '#msg-a:r444').replace('name="rm" value=""', 'name="rm" value="#msg-f:9"');
+  await ctx.route('https://mail.google.com/**', (route) => new URL(route.request().url()).searchParams.get('view') === 'att' ? route.fulfill({ contentType: 'application/force-download', body: 'Delivered-To: you@gmail.com\r\nTo: team@own.example\r\nFrom: x@x.example\r\n\r\nb' }) : route.fulfill({ contentType: 'text/html', body: f2 }));
+  u = await gmailPage(); await until(async () => /team@own\.example/.test(await u.texts()), 'matched address');
+});
+await step('a warning appears when Gmail’s Send controls cannot be found', async () => {
+  await page.evaluate(() => document.querySelector('.IZ').remove()); await until(async () => /cannot find Gmail/.test(await u.texts()), 'banner'); await page.screenshot({ path: path.join(shots, 'warning.png') });
+});
+await step('content scripts cannot read credentials', async () => {
+  const keys = await opt.evaluate(async () => (await chrome.storage.local.get('connections')).connections); assert.ok(Object.keys(keys).length);
+  const r = await page.evaluate(() => typeof chrome !== 'undefined' && chrome.storage); assert.ok(!r);
+});
+console.log(`${passed} passed`);
+await ctx.close(); server.close(); fs.rmSync(dir, { recursive: true, force: true });

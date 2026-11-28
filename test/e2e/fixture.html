@@ -1,0 +1,20 @@
+<!doctype html><html><head><title>Compose Mail - you@gmail.com - Gmail</title><style>
+body{font:14px sans-serif;margin:0;background:#f6f8fc}.M9{position:fixed;right:40px;bottom:0;width:560px;height:460px;background:#fff;box-shadow:0 2px 12px #0004;border-radius:8px 8px 0 0;padding:12px}
+.ed{height:250px;border-top:1px solid #ddd;padding:8px 0}.aDh{position:absolute;bottom:10px;left:12px}.dC{display:inline-flex}.T-I{background:#0b57d0;color:#fff;border-radius:18px;padding:9px 18px}.IZ td{padding-right:12px}</style></head><body>
+<div class="M9"><table class="aoP" role="presentation"><tbody><tr><td class="I5"><form class="bAs">
+<input type="hidden" name="from" value="you@gmail.com"><input type="hidden" name="draft" value="#msg-a:r111"><input type="hidden" name="rm" value="">
+<div class="anm" name="to"><div role="listbox"><div><div><div role="option" data-hovercard-id="friend@a.example">friend</div></div></div></div><input></div>
+<div class="anm" name="cc"></div><div class="anm" name="bcc"><div role="option" data-hovercard-id="quiet@b.example">quiet</div></div>
+<input name="subjectbox" value="Hello"></form>
+<div class="ed" g_editable="true" contenteditable="true" role="textbox">First line</div>
+<div class="aDh"><table class="IZ" role="group"><tbody><tr class="btC"><td class="gU Up"><div class="J-J5-Ji btA"><div class="dC"><div role="button" tabindex="0" class="T-I aoO" id="nsend">Send</div><div role="button" tabindex="0" class="T-I hG">v</div></div></div></td><td><div role="button" class="oh" id="disc">discard</div></td></tr></tbody></table></div>
+</td></tr></tbody></table></div>
+<script>
+window.native=0;window.discarded=0;window.saved='First line';window.frozen=false;
+const ed=document.querySelector('.ed');
+// Like Gmail: saves some time after key events, and sends on Ctrl+Enter anywhere in the window.
+let t;ed.addEventListener('keydown',()=>{clearTimeout(t);t=setTimeout(()=>{if(!window.frozen)window.saved=ed.innerHTML},900)});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))window.native++},true);
+for(const ev of ['mousedown','click'])document.getElementById('nsend').addEventListener(ev,()=>window.native++);
+document.getElementById('disc').addEventListener('click',()=>{window.discarded++;document.querySelector('.M9').remove()});
+</script></body></html>

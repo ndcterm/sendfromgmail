@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Postern",
+  "version": "0.1.0",
+  "description": "Send from your own address in Gmail, through your JMAP mail server.",
+  "minimum_chrome_version": "121",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_title": "Postern settings", "default_icon": { "16": "icons/16.png", "48": "icons/48.png" } },
+  "permissions": ["storage"],
+  "host_permissions": ["https://mail.google.com/*"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "background": { "service_worker": "src/background/main.js", "scripts": ["src/background/main.js"], "type": "module" },
+  "options_ui": { "page": "src/options/options.html", "open_in_tab": true },
+  "content_scripts": [
+    { "matches": ["https://mail.google.com/*"], "js": ["src/content/loader.js"], "run_at": "document_start", "all_frames": false }
+  ],
+  "web_accessible_resources": [
+    { "resources": ["src/content/*.js", "src/lib/*.js"], "matches": ["https://mail.google.com/*"] }
+  ],
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" },
+  "browser_specific_settings": { "gecko": { "id": "postern@postern.invalid", "strict_min_version": "128.0" } }
+}

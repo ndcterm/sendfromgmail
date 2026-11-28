@@ -1,0 +1,112 @@
+// Everything that knows about Gmail's page lives here. If Gmail changes, fix this file.
+// Selectors use form field names where possible and never match displayed text.
+
+const DRAFT = 'input[name="draft"]';
+const EDITOR = '[g_editable="true"]';
+
+/** Compose roots on the page: the smallest element holding the form, editor and toolbar. */
+export function findComposes() {
+  const roots = new Set();
+  for (const input of document.querySelectorAll(DRAFT)) {
+    let n = input.parentElement;
+    while (n && n !== document.body && !n.querySelector(EDITOR)) n = n.parentElement;
+    if (n && n !== document.body && n.querySelectorAll(DRAFT).length === 1) roots.add(n);
+  }
+  return [...roots];
+}
+
+export function controls(root) {
+  const box = root.querySelector('.IZ .Up .btA') || root.querySelector('.IZ .Up > div');
+  const native = box && (box.querySelector(':scope > .dC') || box.querySelector('[role="button"]')?.parentElement);
+  return native && native !== box ? { box, native } : null;
+}
+
+export function editor(root) { return root.querySelector(EDITOR); }
+export function draftId(root) {
+  const v = root.querySelector(DRAFT)?.value?.replace(/^#/, '') || '';
+  return /^msg-[a-z]:/.test(v) ? v : '';
+}
+export function replyTarget(root) {
+  const v = root.querySelector('input[name="rm"]')?.value?.replace(/^#/, '') || '';
+  return /^msg-[a-z]:/.test(v) ? v : '';
+}
+
+export function accountEmail() {
+  const label = document.querySelector('a[href*="accounts.google.com/SignOutOptions"]')?.getAttribute('aria-label') || '';
+  return (/[^\s()<>]+@[^\s()<>]+/.exec(label) || /[^\s]+@[^\s]+(?= - )/.exec(document.title) || [''])[0];
+}
+export function fromEmail(root) { return root.querySelector('input[name="from"]')?.value || accountEmail(); }
+
+class ReadError extends Error {}
+
+function recipients(root, field) {
+  const row = root.querySelector(`div[name="${field}"]`);
+  if (!row) return null;
+  const typed = [...row.querySelectorAll('input:not([type="hidden"]), textarea')].some((i) => i.value.trim());
+  if (typed) throw new ReadError('Finish typing the recipient, then send again.');
+  return [...row.querySelectorAll('[role="option"]')].map((o) => {
+    const email = o.getAttribute('data-hovercard-id') || o.querySelector('[data-hovercard-id]')?.getAttribute('data-hovercard-id') || '';
+    if (!email.includes('@')) throw new ReadError('One recipient is a group or is not a full address. Expand or fix it, then send again.');
+    return email;
+  });
+}
+
+/** What the person sees in the compose window. Throws if any of it cannot be read. */
+export function readScreen(root) {
+  const ed = editor(root);
+  const subject = root.querySelector('input[name="subjectbox"]');
+  if (!ed || !subject) throw new ReadError('Postern could not read this compose window.');
+  if (root.querySelector('[role="progressbar"]')) throw new ReadError('Wait for attachments to finish uploading.');
+  const [to, cc, bcc] = ['to', 'cc', 'bcc'].map((f) => recipients(root, f));
+  if (to === null && cc === null && bcc === null) throw new ReadError('Postern could not read the recipients. Click them to expand, then send again.');
+  if (!(to?.length || cc?.length || bcc?.length)) throw new ReadError('Add at least one recipient.');
+  return { to: to || [], cc: cc || [], bcc: bcc || [], subject: subject.value, html: ed.innerHTML, attachments: root.querySelectorAll('.dL').length };
+}
+export const isReadError = (e) => e instanceof ReadError;
+
+/** Asks Gmail to save the draft. Usually saved about three seconds later; the first save can take longer. */
+export function nudgeSave(root) {
+  const ed = editor(root);
+  if (!ed) return;
+  const key = { key: 'a', keyCode: 65, which: 65, bubbles: true };
+  ed.dispatchEvent(new KeyboardEvent('keydown', key));
+  ed.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  ed.dispatchEvent(new KeyboardEvent('keyup', key));
+}
+
+function sourceUrl(id) {
+  const base = /^\/mail\/(?:b\/[^/]+\/)?u\/\d+\//.exec(location.pathname)?.[0] || '/mail/u/0/';
+  return `${location.origin}${base}?view=att&permmsgid=${encodeURIComponent(id)}&attid=0&disp=comp&safe=1&zw`;
+}
+
+/** Downloads a message as MIME bytes, or null when Gmail has not saved it yet. */
+export async function download(id) {
+  let res;
+  try { res = await fetch(sourceUrl(id), { credentials: 'include', cache: 'no-store' }); } catch { return null; }
+  if (!res.ok || /text\/html/i.test(res.headers.get('content-type') || '')) return null;
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  return bytes.length > 40 ? bytes : null;
+}
+
+/** Reads only the header block of a message. */
+export async function downloadHead(id, limit = 131072) {
+  let res;
+  try { res = await fetch(sourceUrl(id), { credentials: 'include' }); } catch { return null; }
+  if (!res.ok || /text\/html/i.test(res.headers.get('content-type') || '')) return null;
+  const reader = res.body.getReader(); const chunks = []; let size = 0;
+  while (size < limit) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); size += value.length; }
+  reader.cancel().catch(() => {});
+  const out = new Uint8Array(size); let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
+}
+
+/** Discards the Gmail draft after a send. Returns true only when Gmail no longer has it. */
+export async function discard(root) {
+  const id = draftId(root), btn = root.querySelector('.oh[role="button"]');
+  if (!btn) return false;
+  for (const t of ['mouseover', 'mousedown', 'mouseup', 'click']) btn.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window, button: 0 }));
+  // A save that was already under way can bring the draft back, so check the server.
+  for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 1500)); if (!(await download(id))) return true; }
+  return false;
+}

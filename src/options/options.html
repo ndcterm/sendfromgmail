@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Postern settings</title>
+<link rel="stylesheet" href="options.css"><link rel="icon" href="../../icons/48.png">
+</head>
+<body>
+<header><img src="../../icons/128.png" alt="" width="44" height="44"><div><h1>Postern</h1><p>Write in Gmail. Send from your own address.</p></div></header>
+<main>
+<section aria-labelledby="h-server">
+  <h2 id="h-server">Mail server</h2>
+  <div id="connections"></div>
+  <form id="connect" autocomplete="off" hidden>
+    <p class="lead">Postern sends through a JMAP server, such as Stalwart, Cyrus or Fastmail. Plain SMTP servers do not work in a browser.</p>
+    <div class="seg" role="radiogroup" aria-label="Server type">
+      <label><input type="radio" name="kind" value="server" checked><span>My server</span></label>
+      <label><input type="radio" name="kind" value="fastmail"><span>Fastmail</span></label>
+    </div>
+    <label class="field" data-for="server"><span>Server or email address</span><input name="server" placeholder="mail.example.com" autocapitalize="off" spellcheck="false"></label>
+    <div class="seg" role="radiogroup" aria-label="Sign-in method" data-for="server">
+      <label><input type="radio" name="auth" value="basic" checked><span>App password</span></label>
+      <label><input type="radio" name="auth" value="bearer"><span>Access token</span></label>
+    </div>
+    <label class="field" data-for="basic"><span>Username</span><input name="username" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
+    <label class="field"><span id="secret-label">App password</span><input name="secret" type="password" autocomplete="new-password"></label>
+    <p class="hint" id="secret-hint"></p>
+    <div id="approve" class="notice" hidden><p></p><button type="button" class="main">Allow and continue</button></div>
+    <p class="error" role="alert" hidden></p>
+    <div class="actions"><button class="main" id="go">Connect</button><button type="button" class="plain" id="cancel" hidden>Cancel</button></div>
+  </form>
+  <button type="button" class="plain" id="add" hidden>Add another server</button>
+</section>
+<section id="s-addresses" aria-labelledby="h-addr" hidden>
+  <h2 id="h-addr">Addresses</h2>
+  <p class="lead">Choose which addresses appear in Gmail. The name is what recipients see.</p>
+  <ul id="addresses"></ul>
+  <form id="new" autocomplete="off"><label class="field"><span>Add an address</span><input name="email" placeholder="you@example.com" autocapitalize="off" spellcheck="false"></label>
+  <label class="field" id="new-server"><span>Server</span><select name="server"></select></label>
+  <button class="plain">Add</button><p class="error" role="alert" hidden></p></form>
+</section>
+<section id="s-sending" aria-labelledby="h-send" hidden>
+  <h2 id="h-send">Sending</h2>
+  <label class="line"><span><b>New messages start with</b></span><select id="default"></select></label>
+  <label class="line"><span><b>Match replies</b><small>Reply from the address the message was sent to</small></span><input type="checkbox" class="switch" id="match"></label>
+  <label class="line"><span><b>Time to undo</b><small>Keep the tab open until it is sent</small></span><select id="undo"><option value="0">Off</option><option value="5">5 seconds</option><option value="10">10 seconds</option><option value="20">20 seconds</option></select></label>
+  <label class="line"><span><b>Copy to Gmail</b><small>Adds a copy to the Gmail conversation. Your mail server always keeps the real Sent copy.</small></span><input type="checkbox" class="switch" id="copy"></label>
+  <details id="filter"><summary>Keep copies out of the Gmail inbox</summary>
+    <p>Copies go to your Gmail address with <code>+sent</code> added. In Gmail, create a filter:</p>
+    <ol><li>Open Gmail settings, then Filters and Blocked Addresses, then Create a new filter.</li><li>In “Has the words”, enter <code>deliveredto:you+sent@gmail.com</code> using your address.</li><li>Choose “Skip the Inbox” and “Mark as read”.</li></ol>
+  </details>
+</section>
+</main>
+<footer><p>Sign-in details stay in this browser and go only to your mail server. Postern has no analytics.</p></footer>
+<script type="module" src="options.js"></script>
+</body></html>

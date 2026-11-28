@@ -1,0 +1,93 @@
+# Postern design
+
+Send mail from your own address while writing in Gmail. Postern is a browser
+extension only: no helper app, no relay, no Google API project, no OAuth grant.
+
+## Goals
+
+1. Keep Gmail's compose window, with its autocomplete, signatures, attachments and drafts.
+2. Send through any JMAP server that supports submission (RFC 8620 and RFC 8621).
+3. Never send from the wrong address, send a stale draft, or send twice silently.
+4. Work for anyone. No server, domain or company is built in.
+5. Readable source: plain JavaScript, no runtime dependencies, no build step.
+
+Not goals for v1: direct SMTP (browsers cannot open SMTP connections), Gmail's
+mobile apps, scheduled send, confidential mode, contact sync.
+
+## How a message is sent
+
+    Gmail compose ──save──▶ Gmail draft ──download──▶ content script
+                                                        │ compare with the screen
+                                                        ▼
+    recipients ◀── your JMAP server ◀── background worker: replace From,
+                   (files in Sent)      remove Bcc, new Message-ID
+
+1. The person picks an address. Gmail's Send buttons are hidden and its send
+   shortcuts are blocked for that compose window.
+2. On Send, Postern makes Gmail save, then downloads the draft as MIME with the
+   signed-in Gmail session (`view=att`, undocumented).
+3. Recipients, subject, text, links, formatting and attachments are compared
+   with the compose window. A content difference stops the send. A formatting
+   difference asks the person.
+4. A countdown allows Undo. The compose window is compared again afterwards.
+5. The background worker rewrites headers, uploads the message, imports it into
+   Drafts and submits it. The server moves it to Sent.
+6. Postern discards the Gmail draft.
+
+## Headers
+
+Replaced: `From`, `Date`, `Message-ID`, `Reply-To`.
+Removed: `Bcc` (kept in the envelope), `Sender`, read-receipt requests, and
+`X-Gm-*`, `X-Google-*`, `Received`, `Return-Path`, `DKIM-*`, `ARC-*`,
+`Authentication-Results`, `Resent-*`. Everything else, including
+`In-Reply-To` and `References`, and the whole body are kept.
+
+## Not sending twice
+
+Each send is a job in extension storage, written before each network step:
+`prepared → submitting → sent`. A clear server refusal becomes
+`rejected`. After a lost response Postern looks for the message's `Message-ID`
+in Sent and Drafts, and for a submission of it. It retries only when
+the server says it was not submitted. Otherwise the person decides.
+
+Browsers can silently repeat a POST when a reused connection drops. Import and
+submission therefore travel in one request: the import carries `ifInState`, and
+the submission refers to it by creation id. A repeated request fails at the
+import and has nothing to submit. (Stalwart 0.15.5 does not enforce `ifInState`
+on `EmailSubmission/set`, which is why the guard is on the import.) A repeat
+that runs at the same instant as the original depends on the server's locking.
+
+## Trust boundaries
+
+| Part | May see |
+|---|---|
+| Gmail page | Nothing of Postern's beyond its interface elements |
+| Content script | Addresses and the draft being sent. Never credentials |
+| Background worker | Credentials and the message during a send |
+| JMAP server | The message, like any mail server |
+
+Storage is restricted to trusted extension contexts where the browser supports
+it. Credentials go only to origins the person approved. A redirect to, or a
+session that names, another origin needs a separate approval. HTTPS is required
+except on localhost. No analytics; no other network requests.
+
+## Gmail coupling
+
+All Gmail selectors are in `src/content/gmail.js`. They use form field names
+where possible and never match displayed text, so any Gmail language works. If
+a compose window is found but its Send controls are not, Postern shows a
+warning instead of failing quietly.
+
+## Sent copy in Gmail
+
+Without the Gmail API, nothing can be placed in Gmail's Sent folder. The server
+keeps the real Sent copy. Optionally Postern adds the Gmail account as an extra
+envelope recipient (`you+sent@gmail.com`), so a filter can mark it read.
+
+## Interface
+
+- **Compose:** a compact address chip beside Send. With an address chosen, Send
+  becomes Postern's button and names the address.
+- **Progress:** a small panel above Send for checks, countdown, Undo and errors.
+- **Settings:** connect a server, choose addresses, Gmail copy, undo time.
+  Light and dark, keyboard operable, usable at phone width.
