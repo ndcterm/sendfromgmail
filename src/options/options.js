@@ -77,7 +77,7 @@ async function guarded(work, retry) {
         // A redirect moves the server address; other origins are only added.
         if (e.message.startsWith('The server redirected') && e.url) flow.server = flow.sessionUrl = e.url;
         return guarded(retry || work, retry);
-      });
+      }, (err) => showError(err.message));
     } else {
       showError(e.message);
       if (e.kind === 'client') $('#connect details').open = true;

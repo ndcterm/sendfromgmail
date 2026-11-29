@@ -76,6 +76,7 @@ export class JmapClient {
     }
     if (res.url && new URL(res.url).origin !== new URL(target).origin) {
       const u = new URL(res.url);
+      if (u.protocol !== 'https:' && !isLocal(u)) throw new JmapError('config', 'The server redirected to an address that does not use https.');
       throw new JmapError('origin', `The server redirected to ${u.origin}`, { origin: u.origin, url: u.href });
     }
     // 401 means the request was not carried out, so it is safe to renew and repeat it once.

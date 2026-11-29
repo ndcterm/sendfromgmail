@@ -124,7 +124,7 @@ export function parseParams(value) {
     const v = m[2].replace(/^"(.*)"$/s, '$1').replace(/\\(.)/g, '$1');
     const ext = /^([^*]+)\*(?:(\d+)(\*)?)?$/.exec(m[1].toLowerCase());
     if (ext) (pieces[ext[1]] ||= []).push({ n: Number(ext[2] || 0), coded: ext[2] === undefined || Boolean(ext[3]), v });
-    else params[m[1].toLowerCase()] = v;
+    else params[m[1].toLowerCase()] = decodeWords(v);
   }
   for (const [name, list] of Object.entries(pieces)) {
     list.sort((a, b) => a.n - b.n);
@@ -164,7 +164,7 @@ export function leafParts(bytes, depth = 0) {
   const disp = parseParams(header(headers, 'Content-Disposition'));
   return [{
     type: ct.type, charset: ct.params.charset, disposition: disp.type,
-    filename: decodeWords(disp.params.filename || ct.params.name || ''),
+    filename: disp.params.filename || ct.params.name || '',
     cid: header(headers, 'Content-ID').replace(/^<|>$/g, ''),
     encoding: header(headers, 'Content-Transfer-Encoding').toLowerCase(), body,
   }];

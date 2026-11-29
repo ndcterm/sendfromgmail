@@ -31,12 +31,14 @@ export function replyTarget(root) {
   return /^msg-[a-z]:/.test(v) ? v : '';
 }
 
-export function accountEmail() {
+/** The account's address from its menu. */
+export function menuEmail() {
   const label = document.querySelector('a[href*="accounts.google.com/SignOutOptions"]')?.getAttribute('aria-label') || '';
-  const fromLabel = /[^\s()<>]+@[^\s()<>]+/.exec(label)?.[0];
-  // A subject can hold anyone's address, so only the place Gmail puts the account is read.
-  return fromLabel || /(?:^|.* - )([^\s@]+@[^\s@]+) - (?:(?! - ).)*$/.exec(document.title)?.[1] || '';
+  return /[^\s()<>]+@[^\s()<>]+/.exec(label)?.[0] || '';
 }
+/** Windows without the menu show it in the title, after the subject, so this is only a guess. */
+export function titleEmail() { return /(?:^|.* - )([^\s@]+@[^\s@]+) - (?:(?! - ).)*$/.exec(document.title)?.[1] || ''; }
+export function accountEmail() { return menuEmail() || titleEmail(); }
 export function fromEmail(root) { return root.querySelector('input[name="from"]')?.value || accountEmail(); }
 
 /** True while Gmail hides quoted text behind its trim control. */
@@ -107,7 +109,7 @@ function sourceUrl(id) {
 /** Downloads a message as MIME bytes, or null when Gmail does not have it. Throws when Gmail cannot be asked. */
 async function fetchMessage(id) {
   const res = await fetch(sourceUrl(id), { credentials: 'include', cache: 'no-store' });
-  if (res.status >= 500) throw new Error('Gmail is not answering.');
+  if (res.status >= 500 || res.status === 429) throw Object.assign(new Error('Gmail is not answering.'), { server: true });
   if (!res.ok || /text\/html/i.test(res.headers.get('content-type') || '')) return null;
   const bytes = new Uint8Array(await res.arrayBuffer());
   return bytes.length > 40 ? bytes : null;
@@ -132,8 +134,8 @@ export async function downloadHead(id, limit = 131072) {
  * connection, so that failure counts only while Gmail itself can be reached.
  */
 async function gone(id) {
-  try { return !(await fetchMessage(id)); } catch { /* missing, or offline */ }
-  try { await fetch(`${location.origin}/favicon.ico`, { cache: 'no-store', redirect: 'manual' }); return true; } catch { return false; }
+  try { return !(await fetchMessage(id)); } catch (e) { if (e.server) return false; /* else missing, or offline */ }
+  try { const r = await fetch(`${location.origin}/favicon.ico`, { cache: 'no-store', redirect: 'manual' }); return r.ok || r.type === 'opaqueredirect'; } catch { return false; }
 }
 
 /** Discards the Gmail draft after a send. Returns true only when Gmail no longer has it. */

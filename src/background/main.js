@@ -29,7 +29,7 @@ const map = (key) => ({
     await area.set({ [key]: all });
   }),
 });
-const jobs = map('jobs'), drafts = map('drafts');
+const jobs = map('jobs'), drafts = map('drafts'), accounts = map('accounts'); // accounts: Gmail addresses seen in the account menu
 
 const originPattern = (origin) => origin.replace(/:\d+$/, '') + '/*'; // match patterns carry no port
 
@@ -75,10 +75,11 @@ const RULE = 1;
 const LOOPBACK = 'http://127.0.0.1/*';
 const returnPage = api.runtime.getURL('src/options/return.html');
 
-async function armReturn(on) {
+// Only this attempt's exact return address is caught: its path is what ties the answer to the provider.
+async function armReturn(redirect) {
   await api.declarativeNetRequest.updateSessionRules({
     removeRuleIds: [RULE],
-    addRules: on ? [{ id: RULE, priority: 1, condition: { regexFilter: '^http://127\\.0\\.0\\.1/sendfromgmail(?:/[\\w-]+)?\\?(.*)$', resourceTypes: ['main_frame'] }, action: { type: 'redirect', redirect: { regexSubstitution: `${returnPage}#\\1` } } }] : [],
+    addRules: redirect ? [{ id: RULE, priority: 1, condition: { regexFilter: `^${redirect.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\?(.*)$`, resourceTypes: ['main_frame'] }, action: { type: 'redirect', redirect: { regexSubstitution: `${returnPage}#\\1` } } }] : [],
   });
 }
 // The loopback address is needed only during sign-in, so give it back afterwards.
@@ -89,7 +90,7 @@ async function dropLoopback() {
 async function endSignIn(result) {
   const { signIn } = await session.get('signIn');
   await session.remove('signIn');
-  await armReturn(false).catch(() => {});
+  await armReturn('').catch(() => {});
   await dropLoopback();
   if (result) await session.set({ signInResult: { ...result, id: signIn?.id } });
 }
@@ -112,7 +113,7 @@ async function finishSignIn(query) {
   });
   if (!claim.signIn) return { ok: false, message: claim.message };
   const { signIn, code } = claim;
-  await armReturn(false).catch(() => {});
+  await armReturn('').catch(() => {});
   let auth = null;
   try {
     await checkAccess(signIn.origins);
@@ -134,10 +135,10 @@ async function finishSignIn(query) {
 // If the redirect rule did not apply, the address still shows in the sign-in tab.
 api.tabs.onUpdated.addListener((tabId, change) => {
   const url = change.url || '';
-  if (!/^http:\/\/127\.0\.0\.1\/sendfromgmail(\/[\w-]+)?\?/.test(url)) return;
+  if (!url.startsWith(`${oauth.RETURN_URI}`)) return;
   session.get('signIn').then(({ signIn }) => {
-    if (signIn?.tabId !== tabId) return;
-    api.tabs.update(tabId, { url: `${returnPage}#${url.slice(url.indexOf('?') + 1)}` });
+    if (signIn?.tabId !== tabId || !url.startsWith(`${signIn.pending.redirect}?`)) return;
+    api.tabs.update(tabId, { url: `${returnPage}#${url.slice(signIn.pending.redirect.length + 1)}` });
   });
 });
 api.tabs.onRemoved.addListener((tabId) => {
@@ -164,19 +165,22 @@ const publicAddress = ({ id, email, name }) => ({ id, email, name });
 
 /** Called by the Gmail content script. Never returns credentials. */
 const gmailApi = {
-  async state() {
+  async state({ account }) {
+    if (isAddress(account)) await accounts.put(account.toLowerCase(), { seen: true });
     const { addresses, settings } = await load();
     return { addresses: addresses.filter((a) => a.enabled).map(publicAddress), settings };
   },
   async draftChoice({ draftId }) { return (await drafts.get(draftId))?.address ?? null; },
   async setDraftChoice({ draftId, address }) { await drafts.put(draftId, { address }); },
-  async send({ draftId, addressId, mime, gmailAddress, again }) {
+  async send({ draftId, addressId, mime, gmailAddress, sure, again }) {
     if (!/^msg-[a-z]:/.test(draftId || '')) throw new JmapError('config', 'Gmail has not saved this draft yet.');
     const { addresses, settings } = await load();
     const identity = addresses.find((a) => a.id === addressId && a.enabled);
     if (!identity) throw new JmapError('config', 'This address is no longer set up in Sendfromgmail.');
     const bytes = base64ToBytes(mime);
-    const copyTo = settings.copyToGmail && isAddress(gmailAddress) ? gmailAddress.replace(/^([^+@]+)(\+[^@]*)?@/, '$1+sent@') : '';
+    // An address read from a window title counts only if the account menu has shown it before.
+    const own = isAddress(gmailAddress) && (sure === true || Boolean(await accounts.get(gmailAddress.toLowerCase())));
+    const copyTo = settings.copyToGmail && own ? gmailAddress.replace(/^([^+@]+)(\+[^@]*)?@/, '$1+sent@') : '';
     return runJob(jobs, { draftId, bytes, identity, copyTo, clientFor, client: await clientFor(identity.connectionId), again: again === true });
   },
   async openSettings() { await api.runtime.openOptionsPage(); },
@@ -217,7 +221,7 @@ const settingsApi = {
     const { issuer: iss, token_endpoint, revocation_endpoint } = meta;
     await session.remove('signInResult');
     try {
-      await armReturn(true);
+      await armReturn(pending.redirect);
       const tab = await api.tabs.create({ url: 'about:blank' });
       await session.set({ signIn: { id, tabId: tab.id, sessionUrl: sessionUrlFor(sessionUrl), origins: list, pending, meta: { issuer: iss, token_endpoint, revocation_endpoint } } });
       await api.tabs.update(tab.id, { url });

@@ -112,6 +112,8 @@ test('a web address Gmail linked by itself is ignored, a different target is not
 test('names: no double decoding, RFC 2231, percent-encoded cid, repeated Bcc', () => {
   assert.equal(decodeWords('=?UTF-8?B?w4PCqQ==?='), 'Ã©');
   assert.equal(parseParams("attachment; filename*0*=UTF-8''a%20%C3; filename*1*=%B1; filename*2=\".txt\"").params.filename, 'a ñ.txt');
+  const named = draft.replace('attachment; filename="f.txt"', "attachment; filename*=UTF-8''%C3%83%C2%A9.txt").replace('; name="f.txt"', '');
+  assert.deepEqual(summarize(enc(named)).attachments, ['Ã©.txt']);
   const m = draft.replace('cid:ii_1', 'CID:ii%5F1').replace('Subject:', 'Bcc: second@c.example\nSubject:');
   const s = summarize(enc(m)); assert.equal(s.inlineImages, 1); assert.equal(s.bcc.length, 2);
 });

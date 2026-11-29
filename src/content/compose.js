@@ -43,7 +43,10 @@ export class Compose {
   }
 
   finishInit(pick) {
-    if (!this.touched) this.address = this.state.addresses.some((a) => a.id === pick) ? pick : '';
+    if (!this.touched) {
+      this.address = this.state.addresses.some((a) => a.id === pick) ? pick : '';
+      this.needsPick = Boolean(pick) && !this.address; // it was removed since, so do not fall back to Gmail
+    }
     this.ready = true;
     this.render();
   }
@@ -129,7 +132,7 @@ export class Compose {
       this.panel.progress(at, 'Sending', `From ${me.email}`, null);
       if (gmail.draftId(this.root) !== draftId) throw Object.assign(new Error('Gmail replaced this draft while it was being checked, so it was not sent. Send again.'), { kind: 'read' });
       this.remember();
-      const r = await this.ask('send', { draftId, addressId: me.id, mime: bytesToBase64(bytes), gmailAddress: gmail.accountEmail(), again });
+      const r = await this.ask('send', { draftId, addressId: me.id, mime: bytesToBase64(bytes), gmailAddress: gmail.accountEmail(), sure: Boolean(gmail.menuEmail()), again });
       await this.finish(r, me, acceptAsk);
     } catch (e) {
       if (!live()) return;

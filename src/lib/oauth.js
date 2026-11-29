@@ -36,7 +36,7 @@ export async function findIssuer(sessionUrl, fetchFn = (...a) => fetch(...a)) {
   const first = await http(fetchFn, sessionUrl, { redirect: 'follow', what: 'If it redirects elsewhere, enter that address instead.', headers: { Accept: 'application/json' } });
   const origin = new URL(sessionUrl).origin;
   if (first.url && new URL(first.url).origin !== origin) {
-    const u = new URL(first.url);
+    const u = safeUrl(first.url, 'address');
     throw new JmapError('origin', `The server redirected to ${u.origin}`, { origin: u.origin, url: u.href });
   }
   if (first.status === 404) throw new JmapError('unsupported', `No JMAP mail server was found at ${new URL(sessionUrl).host}. Enter your mail server’s own address.`);

@@ -18,7 +18,7 @@ export function start(api) {
   const choices = new Map(); // draft id → address id, survives Gmail rebuilding a window
 
   const refresh = async () => {
-    try { state = await ask('state'); for (const c of composes.values()) c.setState(state); scan(); } catch (e) { if (e.kind === 'gone') banner(e.message); }
+    try { state = await ask('state', { account: gmail.menuEmail() }); for (const c of composes.values()) c.setState(state); scan(); } catch (e) { if (e.kind === 'gone') banner(e.message); }
   };
 
   let missingSince = 0;
@@ -43,7 +43,7 @@ export function start(api) {
     // Until the settings are known, hold Gmail's send for a moment rather than let it use the wrong address.
     if (!state && Date.now() - began < 4000 && event.target instanceof Node) {
       const root = gmail.findComposes().find((r) => r.contains(event.target));
-      const send = event.type.startsWith('key') ? event.key === 'Enter' && (event.ctrlKey || event.metaKey) : gmail.controls(root || document.body)?.native.contains(event.target);
+      const send = event.type.startsWith('key') ? event.key === 'Enter' && (event.ctrlKey || event.metaKey) : root && gmail.controls(root)?.native.contains(event.target);
       if (root && send) { event.preventDefault(); event.stopImmediatePropagation(); return; }
     }
     for (const [root, c] of composes) {

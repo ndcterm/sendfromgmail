@@ -135,8 +135,13 @@ const toSignIn = async () => { await opt.fill('#connect [name=server]', origin);
 const signInTab = async () => { const [tab] = await Promise.all([ctx.waitForEvent('page'), opt.click('[name=signin]')]); await tab.waitForSelector('#allow'); return tab; };
 await step('sign-in: names the provider, and Deny is explained', async () => {
   await remove(); await opt.setViewportSize({ width: 1000, height: 720 }); await toSignIn(); assert.match(await opt.textContent('[name=signin]'), /^Sign in at localhost:/); await opt.screenshot({ path: path.join(shots, 'signin.png') });
-  const tab = await signInTab(); assert.match(oa.reg.redirect_uris[0], /^http:\/\/127\.0\.0\.1\/sendfromgmail\/[\w-]{12}$/); await tab.click('#deny');
+  const tab = await signInTab(); assert.equal(oa.reg.redirect_uris[0], oa.req.redirect_uri); assert.match(oa.reg.redirect_uris[0], /^http:\/\/127\.0\.0\.1\/sendfromgmail\/[\w-]{12}$/); await tab.click('#deny');
   await until(async () => /cancelled/.test(await opt.textContent('.error')), 'cancelled'); assert.equal(oa.tokens.length, 0); await tab.close().catch(() => {});
+});
+await step('sign-in: an answer on another provider’s return address is not accepted', async () => {
+  const tab = await signInTab(); const real = oa.req.redirect_uri, n = oa.tokens.length;
+  oa.req.redirect_uri = 'http://127.0.0.1/sendfromgmail/AAAAAAAAAAAA'; await tab.click('#allow').catch(() => {}); await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(oa.tokens.length, n); assert.ok(await opt.isVisible('[data-step=waiting]')); oa.req.redirect_uri = real; await opt.click('#stop'); await tab.close().catch(() => {}); await opt.waitForSelector('[data-step=choose]:not([hidden])');
 });
 await step('sign-in: a forged return does not end or complete the real attempt', async () => {
   const tab = await signInTab(); const evil = await ctx.newPage(); await evil.goto(`chrome-extension://${id}/src/options/return.html#code=c1&state=guess`); await evil.waitForSelector('text=does not match'); assert.equal(oa.tokens.length, 0); await evil.close();
@@ -211,6 +216,11 @@ await step('an edit during the countdown stops the send', async () => {
 await step('a lost answer is checked with the server, not resent', async () => {
   jmap.mode = 'drop'; await u.click('Send'); await until(() => value('discarded'), 'discard', 30000); assert.equal(jmap.submissions.length, 2); console.log(`     (requests the browser made in all: ${jmap.sets})`); jmap.mode = 'ok';
 });
+await step('a title’s address gets no copy unless the account menu has shown it', async () => {
+  u = await gmailPage(); await page.evaluate(() => { document.querySelector('a[href*=SignOutOptions]').remove(); document.title = 'Invoice - billing@vendor.example - Gmail'; document.querySelector('[name=draft]').value = '#msg-a:r555'; });
+  const n = jmap.submissions.length; await u.click('From').catch(() => {}); await u.click('me@own.example').catch(() => {}); await until(async () => !(await page.isVisible('#nsend')), 'address chosen'); await u.click('Send');
+  await until(() => jmap.submissions.length > n, 'sent', 30000); assert.ok(!jmap.submissions.at(-1).envelope.rcptTo.some((r) => /vendor/.test(r.email)));
+});
 await step('replies start from the address the message was sent to', async () => {
   await ctx.unroute('https://mail.google.com/**'); const f2 = fixture.replace('#msg-a:r111', '#msg-a:r444').replace('name="rm" value=""', 'name="rm" value="#msg-f:9"');
   await ctx.route('https://mail.google.com/**', (route) => new URL(route.request().url()).searchParams.get('view') === 'att' ? route.fulfill({ contentType: 'application/force-download', body: 'Delivered-To: you@gmail.com\r\nTo: team@own.example\r\nFrom: x@x.example\r\n\r\nb' }) : route.fulfill({ contentType: 'text/html', body: f2 }));
@@ -223,6 +233,10 @@ await step('removing the chosen address does not hand the message to Gmail', asy
   u = await gmailPage(); await until(async () => /team@own\.example/.test(await u.texts()), 'matched address');
   await opt.bringToFront(); await opt.click('input[aria-label="Show team@own.example in Gmail"]'); await page.bringToFront(); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await until(async () => /Choose/.test(await u.texts()), 'must choose'); assert.ok(!(await page.isVisible('#nsend'))); await page.click('.ed'); await page.keyboard.press('Control+Enter'); assert.equal(await value('native'), 0);
+});
+await step('a reopened draft whose address was removed asks for a choice', async () => {
+  await opt.evaluate(async () => { const { drafts } = await chrome.storage.local.get('drafts'); drafts['msg-a:r444'] = { address: 'removed-id', updated: Date.now() }; await chrome.storage.local.set({ drafts }); });
+  await page.close(); page = await ctx.newPage(); await page.goto('https://mail.google.com/mail/u/0/'); u = await ui(page); await until(async () => /Choose/.test(await u.texts()), 'must choose'); assert.ok(!(await page.isVisible('#nsend')));
 });
 await step('credentials are out of reach of the content script', async () => {
   const held = await opt.evaluate(async () => Object.keys(await (await import(chrome.runtime.getURL('src/background/vault.js'))).readConnections()).length); assert.equal(held, 1);
