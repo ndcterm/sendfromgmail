@@ -5,7 +5,7 @@ Write in Gmail. Send from your own address.
 Gmail is removing "Send mail as" for outside addresses in January 2027. Sendfromgmail
 is a browser extension that adds an address picker to Gmail's compose window and
 sends through **your own JMAP mail server**. There is no helper app, relay,
-Google API project or OAuth grant, and no company server in between.
+Google API project or Google OAuth grant, and no company server in between.
 
 **Status: early.** It relies on parts of Gmail that Google does not document and
 can change. Read [what has been tested](#what-has-been-tested) first.
@@ -24,11 +24,21 @@ can change. Read [what has been tested](#what-has-been-tested) first.
 1. Download this repository.
 2. Open `chrome://extensions`, turn on **Developer mode**, choose **Load
    unpacked** and select the folder.
-3. Sendfromgmail's settings open. Connect your server with an app password or token.
+3. Sendfromgmail's settings open. Enter your email address or mail server and sign
+   in with your provider. An app password or token also works.
 4. Reload Gmail.
 
 There is no build step. Update by downloading again and pressing Reload. In
 Firefox, use `about:debugging` for a temporary install.
+
+### For administrators
+
+Sign-in needs the server's metadata to name an OAuth provider with PKCE. Stalwart's
+own accounts work without setup when automatic registration is allowed. If accounts
+live elsewhere, such as Keycloak, add a **public** client there with PKCE S256 and the
+exact return address `http://127.0.0.1/sendfromgmail`, the audience and claims your mail
+server expects, and `offline_access` as an optional scope. Give people its client ID,
+which goes under **Advanced**.
 
 ## Use
 
@@ -60,11 +70,14 @@ No analytics or other network requests. See [DESIGN.md](DESIGN.md).
 
 ## What has been tested
 
-- **Unit tests:** MIME, comparison, send jobs, credential scope (`npm test`).
+- **Unit tests:** MIME, comparison, send jobs, credential scope, OAuth (`npm test`).
 - **End to end:** the unpacked extension in Chromium with a Gmail fixture and a
   fake JMAP server (`npm install && npx playwright-core install chromium && npm run test:e2e`).
 - **Stalwart 0.15.5 and 1.0.0:** identities, sending, refusals, and no second
   delivery after a lost and repeated request. Bcc delivery on 0.15.5.
+- **Sign-in:** the whole flow in the packaged extension against a fake provider;
+  automatic registration on Stalwart 1.0.0; and a Keycloak client in front of
+  Stalwart, including renewal, sending and revocation, driven by a test harness.
 - **Live Gmail, November 2026:** the extension's page and background code, driven
   by a test harness: choosing an address, blocking Gmail's Send, checking the
   draft (about four seconds), Undo, and sending a message with an attachment and

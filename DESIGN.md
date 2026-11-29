@@ -1,7 +1,7 @@
 # Sendfromgmail design
 
 Send mail from your own address while writing in Gmail. Sendfromgmail is a browser
-extension only: no helper app, no relay, no Google API project, no OAuth grant.
+extension only: no helper app, no relay, no Google API project, no Google OAuth grant.
 
 ## Goals
 
@@ -11,7 +11,7 @@ extension only: no helper app, no relay, no Google API project, no OAuth grant.
 4. Work for anyone. No server, domain or company is built in.
 5. Readable source: plain JavaScript, no runtime dependencies, no build step.
 
-Not goals for v1: direct SMTP (browsers cannot open SMTP connections), Gmail's
+Sign-in is described below. Not goals for v1: direct SMTP (browsers cannot open SMTP connections), Gmail's
 mobile apps, scheduled send, confidential mode, contact sync.
 
 ## How a message is sent
@@ -33,6 +33,21 @@ mobile apps, scheduled send, confidential mode, contact sync.
 5. The background worker rewrites headers, uploads the message, imports it into
    Drafts and submits it. The server moves it to Sent.
 6. Sendfromgmail discards the Gmail draft.
+
+## Sign-in
+
+1. The server's `WWW-Authenticate` or `oauth-protected-resource` metadata names
+   its sign-in service (RFC 9728). With none, an app password is asked for.
+2. The person approves access to that service's origin. The issuer must match
+   its metadata exactly, and PKCE (S256) is required.
+3. Each install registers itself (RFC 7591), or uses a client ID from an
+   administrator. There is no shared secret.
+4. The return address is `http://127.0.0.1/sendfromgmail`, the form for native
+   apps (RFC 8252). Some servers refuse extension addresses. A session redirect
+   rule sends it to the extension's own page before any connection is made, where
+   the browser applies the rule; otherwise the address is read from the sign-in
+   tab. `state` and `iss` are checked, and PKCE makes a leaked code useless.
+5. Tokens are renewed one at a time, and revoked when a connection is removed.
 
 ## Headers
 
