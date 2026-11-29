@@ -58,7 +58,9 @@ export function compare(screen, draft) {
     const b = fingerprint(draft.html, { stopAtQuote: !a.quote });
     if (a.text !== b.text) stop.push('message text');
     if (a.images !== b.images) stop.push('images');
-    if (a.links.join('\n') !== b.links.join('\n')) stop.push('links');
+    // Gmail links visible addresses by itself, such as in "On ... wrote:".
+    const links = (f) => f.links.filter((l) => { const m = /^mailto:([^?]+)$/i.exec(l); return !(m && f.text.toLowerCase().includes(m[1].toLowerCase())); }).join('\n');
+    if (links(a) !== links(b)) stop.push('links');
     if (['b', 'i', 'u', 's', 'li', 'h'].some((k) => (a.tags[k] || 0) !== (b.tags[k] || 0))) ask.push('formatting');
   }
   return { stop, ask };

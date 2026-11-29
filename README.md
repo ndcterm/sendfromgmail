@@ -63,14 +63,17 @@ No analytics or other network requests. See [DESIGN.md](DESIGN.md).
 - **Unit tests:** MIME, comparison, send jobs, credential scope (`npm test`).
 - **End to end:** the unpacked extension in Chromium with a Gmail fixture and a
   fake JMAP server (`npm install && npx playwright-core install chromium && npm run test:e2e`).
-- **Stalwart 0.15.5:** identities, sending, Bcc, refusals, and no second
-  delivery after a lost and repeated request.
-- **Live Gmail, November 2026:** finding the controls; reading recipients,
-  text and attachments; downloading drafts and reply headers.
+- **Stalwart 0.15.5 and 1.0.0:** identities, sending, refusals, and no second
+  delivery after a lost and repeated request. Bcc delivery on 0.15.5.
+- **Live Gmail, November 2026:** the extension's page and background code, driven
+  by a test harness: choosing an address, blocking Gmail's Send, checking the
+  draft (about four seconds), Undo, and sending a message with an attachment and
+  an inline image. Replies were checked up to the countdown, with the quoted text
+  collapsed and expanded.
 
-Not yet tested: the loaded extension sending from live Gmail, Gmail's copy
-filter, Fastmail, Cyrus, Firefox. Gmail's first save of a draft was slow with
-simulated typing; it has not been measured with real typing.
+Not yet tested: the packaged extension loaded in Chrome on live Gmail (its page
+and background code were run there by the harness), Gmail's copy filter, the
+smallest compose window, Fastmail, Cyrus, Firefox.
 
 ## If Gmail changes
 

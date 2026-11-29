@@ -108,7 +108,7 @@ async function gmailPage(tweak) {
   page = await ctx.newPage(); page.on('pageerror', (e) => console.log('pageerror', e.message));
   page.on('dialog', (d) => d.accept());
   await page.goto('https://mail.google.com/mail/u/0/');
-  const u = await ui(page); await until(async () => /From Gmail|own\.example/.test(await u.texts()), 'chip'); return u;
+  const u = await ui(page); await until(async () => /\bFrom\b|own\.example/.test(await u.texts()), 'chip'); return u;
 }
 const value = (name) => page.evaluate((n) => window[n], name);
 const setDraft = (d, rm = '') => page.evaluate(([x, r]) => { document.querySelector('[name=draft]').value = x; document.querySelector('[name=rm]').value = r; }, [d, rm]);
@@ -122,7 +122,7 @@ await step('Gmail address: native Send is untouched', async () => {
 });
 let u;
 await step('menu lists addresses; choosing one hides and blocks native Send', async () => {
-  u = await gmailPage(); await u.click('From Gmail'); await page.screenshot({ path: path.join(shots, 'compose-menu.png') });
+  u = await gmailPage(); await u.click('From'); await page.screenshot({ path: path.join(shots, 'compose-menu.png') });
   const t = await u.texts(); assert.match(t, /any@wild\.example/); assert.doesNotMatch(t, /\*@/);
   await u.click('me@own.example'); await until(async () => !(await page.isVisible('#nsend')), 'native hidden');
   await page.screenshot({ path: path.join(shots, 'compose-address.png') });

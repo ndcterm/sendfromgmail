@@ -64,14 +64,27 @@ export function readScreen(root) {
 }
 export const isReadError = (e) => e instanceof ReadError;
 
-/** Asks Gmail to save the draft. Usually saved about three seconds later; the first save can take longer. */
-export function nudgeSave(root) {
+/**
+ * Asks Gmail to save the draft, usually about three seconds later. Key events
+ * alone are not always noticed, so `firm` also adds a space at the end and takes
+ * it out again. It deletes only after confirming that the space went in.
+ */
+export function nudgeSave(root, firm = false) {
   const ed = editor(root);
   if (!ed) return;
-  const key = { key: 'a', keyCode: 65, which: 65, bubbles: true };
-  ed.dispatchEvent(new KeyboardEvent('keydown', key));
-  ed.dispatchEvent(new InputEvent('input', { bubbles: true }));
-  ed.dispatchEvent(new KeyboardEvent('keyup', key));
+  const keys = () => { for (const t of ['keydown', 'keyup']) ed.dispatchEvent(new KeyboardEvent(t, { key: 'a', keyCode: 65, which: 65, bubbles: true })); };
+  if (!firm) { keys(); return; }
+  const sel = getSelection(), old = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null, active = document.activeElement;
+  ed.focus();
+  const end = document.createRange();
+  end.selectNodeContents(ed); end.collapse(false);
+  sel.removeAllRanges(); sel.addRange(end);
+  const before = ed.textContent;
+  document.execCommand('insertText', false, ' ');
+  keys();
+  if (ed.textContent.length === before.length + 1) document.execCommand('delete');
+  keys();
+  try { if (old && old.startContainer.isConnected) { sel.removeAllRanges(); sel.addRange(old); } if (active !== ed) active?.focus?.(); } catch { /* selection only */ }
 }
 
 function sourceUrl(id) {

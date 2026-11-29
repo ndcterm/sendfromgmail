@@ -7,18 +7,18 @@ const CSS = `
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
 button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 button:disabled{cursor:default;opacity:.6}
-.unit{display:inline-flex;height:36px;border-radius:18px;overflow:hidden;vertical-align:middle;max-width:240px}
+.unit{display:inline-flex;height:36px;border-radius:18px;overflow:hidden;vertical-align:middle;max-width:210px}
 .unit.on{background:var(--accent);color:var(--accent-ink)}
 .unit.off{background:var(--fill);margin-left:8px;border:1px solid var(--line)}
 .unit button{height:100%;display:flex;align-items:center}
-.send{padding:0 12px 0 18px!important;font-weight:600!important}
-.who{min-width:0;padding:0 12px!important;gap:6px}
+.send{padding:0 10px 0 16px!important;font-weight:600!important}
+.who{min-width:0;padding:0 10px!important;gap:5px}
 .on .who{border-left:1px solid color-mix(in srgb,var(--accent-ink) 35%,transparent)}
-.who span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:128px;font-size:13px}
+.who span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:104px;font-size:13px}
 .unit button:focus-visible{outline-offset:-3px;outline-color:currentColor}
 svg{flex:none;width:10px;height:10px;fill:none;stroke:currentColor;stroke-width:2}
 .pop{position:fixed;z-index:2147483000;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);width:min(320px,calc(100vw - 24px))}
-.menu{padding:6px;max-height:min(420px,70vh);overflow:auto}
+.menu{padding:6px;max-height:min(560px,70vh);overflow:auto}
 .menu button{display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px;width:100%;text-align:left;padding:8px 10px;border-radius:8px}
 .menu button:hover,.menu button:focus{background:var(--fill);outline:0}
 .menu b{font-weight:500;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -91,14 +91,14 @@ export class Chip {
     this.unit = h('div', { class: 'unit', role: 'group' }, this.sendBtn, this.whoBtn);
     body.append(this.unit);
   }
-  render({ ready, address, gmailAddress, busy }) {
-    const key = JSON.stringify([ready, address?.email, gmailAddress, busy]);
+  render({ ready, address, label, gmailAddress, busy }) {
+    const key = JSON.stringify([ready, address?.email, label, gmailAddress, busy]);
     if (key === this.key) return; this.key = key;
     const on = Boolean(address) || !ready;
     this.unit.className = `unit ${on ? 'on' : 'off'}`;
     this.sendBtn.hidden = !on; this.sendBtn.style.display = on ? '' : 'none';
     this.sendBtn.disabled = busy || !ready; this.whoBtn.disabled = busy || !ready;
-    this.label.textContent = !ready ? 'Checking' : address ? address.email : 'From Gmail';
+    this.label.textContent = !ready ? 'Checking' : address ? label : 'From';
     this.whoBtn.title = address ? `Sending from ${address.email}` : `Sending from ${gmailAddress}`;
     this.whoBtn.setAttribute('aria-label', `${this.whoBtn.title}. Change address`);
     this.sendBtn.setAttribute('aria-label', address ? `Send from ${address.email}` : 'Send');

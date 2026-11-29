@@ -93,5 +93,10 @@ for (const [name, over, want] of [
   ['missing Bcc', { bcc: [] }, 'Bcc'], ['subject', { subject: 'Other' }, 'subject'], ['attachment', { attachments: 2 }, 'attachments'],
   ['changed link', { html: screen().html.replace('x.example', 'y.example') }, 'links'],
 ]) test(`compare stops on ${name}`, () => assert.ok(compare(screen(over), summarize(enc(draft))).stop.includes(want)));
+test('an address Gmail linked by itself is ignored, a hidden mailto change is not', () => {
+  const d = (h) => ({ ...summarize(enc(draft)), html: h });
+  assert.deepEqual(compare(screen({ html: 'x@y.example' }), { ...d('<a href="mailto:x@y.example">x@y.example</a>'), attachments: ['f'] }).stop, []);
+  assert.ok(compare(screen({ html: '<a href="mailto:a@y.example">write</a>' }), d('<a href="mailto:b@y.example">write</a>')).stop.includes('links'));
+});
 test('formatting differences are asked about', () => assert.deepEqual(compare(screen({ html: screen().html.replace(/<\/?b>/g, '') }), summarize(enc(draft))), { stop: [], ask: ['formatting'] }));
 test('fingerprint ignores markup inside attributes and comments', () => assert.equal(fingerprint('<a title="<b>x">hi</a><!-- <i>no -->&lt;ok&gt;').text, 'hi<ok>'));

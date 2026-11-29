@@ -72,7 +72,9 @@ export class Compose {
     const a = this.current();
     this.controls.native.style.setProperty('display', this.blocking() ? 'none' : '', 'important');
     if (!this.blocking()) this.controls.native.style.removeProperty('display');
-    this.chip.render({ ready: this.ready, address: a, gmailAddress: gmail.fromEmail(this.root), busy: this.busy });
+    const [local, domain] = (a?.email || '').split('@');
+    const shared = a && this.state.addresses.some((x) => x.id !== a.id && x.email.split('@')[0].toLowerCase() === local.toLowerCase());
+    this.chip.render({ ready: this.ready, address: a, label: shared ? `@${domain}` : a?.email, gmailAddress: gmail.fromEmail(this.root), busy: this.busy });
   }
 
   openMenu(anchor) {
@@ -155,8 +157,8 @@ export class Compose {
   async checkedDraft(live) {
     const begin = Date.now(); let diff = null, soft = 0;
     for (let i = 0; live(); i++) {
+      if (i % 6 === 0) gmail.nudgeSave(this.root, i > 0);
       const screen = gmail.readScreen(this.root);
-      if (i % 4 === 0) gmail.nudgeSave(this.root);
       await sleep(i ? 1000 : 400);
       const id = gmail.draftId(this.root);
       const bytes = id && await gmail.download(id);

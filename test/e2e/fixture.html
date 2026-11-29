@@ -13,7 +13,7 @@ body{font:14px sans-serif;margin:0;background:#f6f8fc}.M9{position:fixed;right:4
 window.native=0;window.discarded=0;window.saved='First line';window.frozen=false;
 const ed=document.querySelector('.ed');
 // Like Gmail: saves some time after key events, and sends on Ctrl+Enter anywhere in the window.
-let t;ed.addEventListener('keydown',()=>{clearTimeout(t);t=setTimeout(()=>{if(!window.frozen)window.saved=ed.innerHTML},900)});
+let t;ed.addEventListener('keyup',()=>{clearTimeout(t);t=setTimeout(()=>{if(!window.frozen)window.saved=ed.innerHTML},900)});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))window.native++},true);
 for(const ev of ['mousedown','click'])document.getElementById('nsend').addEventListener(ev,()=>window.native++);
 document.getElementById('disc').addEventListener('click',()=>{window.discarded++;document.querySelector('.M9').remove()});
