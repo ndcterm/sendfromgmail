@@ -68,11 +68,12 @@ No analytics or other network requests. See [DESIGN.md](DESIGN.md).
 - **Live Gmail, November 2026:** the extension's page and background code, driven
   by a test harness: choosing an address, blocking Gmail's Send, checking the
   draft (about four seconds), Undo, and sending a message with an attachment and
-  an inline image. Replies were checked up to the countdown, with the quoted text
-  collapsed and expanded.
+  an inline image, and a reply that kept its headers. The Gmail copy arrived, passed
+  SPF, DKIM and DMARC, and is matched by the suggested search. Replies were also
+  checked up to the countdown with the quoted text expanded.
 
 Not yet tested: the packaged extension loaded in Chrome on live Gmail (its page
-and background code were run there by the harness), Gmail's copy filter, the
+and background code were run there by the harness), a saved Gmail filter, the
 smallest compose window, Fastmail, Cyrus, Firefox.
 
 ## If Gmail changes
