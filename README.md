@@ -40,9 +40,12 @@ again and press Reload on the extensions page.
 
 ## Use
 
-Choose an address beside Send. The button changes colour and names the address, and
-Gmail's own Send and its shortcuts are blocked for that message. Replies start from
-the address the message was sent to.
+Choose an address in the **From** line above the subject, as with Gmail's own Send-as.
+The Send button changes colour, and Gmail's own Send and its shortcuts are blocked for
+that message. When Gmail folds the header away, as it does in some replies, the address
+appears beside Send instead. Replies start from the address the message was sent to.
+If Gmail still lists its own Send-as addresses, its From menu stays until you remove them
+there; Sendfromgmail's From line decides who the message is from.
 
 ![Undo before a message is sent](docs/undo.png)
 
@@ -112,8 +115,8 @@ Please report security problems [privately](SECURITY.md).
 | OAuth | Stalwart 1.0.0 with automatic registration, and Keycloak in front of Stalwart |
 | Live Gmail, November 2026 | The extension's code driven by a test harness: new messages, a reply, attachments, inline images, Undo, the Gmail copy |
 
-Not yet tested: the packaged extension on live Gmail, Firefox, Fastmail, Cyrus, the
-smallest compose window, and Gmail languages other than English (no text is matched).
+Not yet tested: the packaged extension and the From line on live Gmail, Firefox, Fastmail,
+Cyrus, the smallest compose window, and Gmail languages other than English (no text is matched).
 
     npm test                                   # no install needed, Node 22 or later
     npm install && npx playwright-core install chromium

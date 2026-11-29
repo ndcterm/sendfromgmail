@@ -111,6 +111,14 @@ async function ui(p) {
   const cdp = await ctx.newCDPSession(p);
   return {
     async texts() { const { root: r } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }); const out = []; const walk = (n, inside) => { const mine = inside || (n.attributes || []).includes('data-sendfromgmail'); if (mine && n.nodeName === 'STYLE') return; if (mine && n.nodeType === 3) out.push(n.nodeValue); for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, mine); }; walk(r, false); return out.join(' | '); },
+    /** Text of our visible buttons; chip: only those in the Send toolbar. */
+    async buttons(chip = false) {
+      const { root: r } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }); const out = [];
+      const textOf = (n) => n.nodeType === 3 ? n.nodeValue : n.nodeName === 'STYLE' ? '' : (n.children || []).map(textOf).join('');
+      const jobs = []; const walk = (n, mine, bar) => { const m = mine || (n.attributes || []).includes('data-sendfromgmail'); const b = bar || (n.attributes || []).includes('btA') || /\bbtA\b/.test((n.attributes || []).join(' ')); if (m && n.nodeName === 'BUTTON' && (!chip || b)) jobs.push([n.backendNodeId, textOf(n)]); for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, m, b); }; walk(r, false, false);
+      for (const [id, text] of jobs) if (await cdp.send('DOM.getBoxModel', { backendNodeId: id }).then(() => true, () => false)) out.push(text);
+      return out.join(' | ');
+    },
     async click(text) {
       const { root: r } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }); let hit = null;
       const textOf = (n) => n.nodeType === 3 ? n.nodeValue : n.nodeName === 'STYLE' ? '' : (n.children || []).map(textOf).join('');
@@ -175,8 +183,20 @@ await step('Gmail address: native Send is untouched', async () => {
   await gmailPage(); await page.click('#nsend'); assert.ok(await value('native') > 0); await page.screenshot({ path: path.join(shots, 'compose-gmail.png') });
 });
 let u;
+await step('the From line sits above the subject, and switches between addresses', async () => {
+  u = await gmailPage(); const at = async () => page.evaluate(() => { const l = document.querySelector('form > [data-sendfromgmail]'); return l && l.nextElementSibling?.name; });
+  assert.equal(await at(), 'subjectbox');
+  for (const [pick, shown] of [['me@own.example', /Me Person <me@own\.example>/], ['team@own.example', /Team <team@own\.example>/], ['any@wild.example', /any@wild\.example/]]) {
+    const now = /<?(\S+@\S+?)>?(?: |$)/.exec((await u.texts()).split(' | ').find((t) => /@/.test(t)))[1];
+    await u.click(now); await u.click(pick); await until(async () => shown.test(await u.texts()), pick); assert.ok(!(await page.isVisible('#nsend')));
+  }
+  assert.doesNotMatch(await u.buttons(), /Choose|any@wild.*any@wild/s); await page.screenshot({ path: path.join(shots, 'compose-fromline.png') });
+  await page.evaluate(() => { document.querySelector('form').style.display = 'none'; }); await until(async () => /any@wild\.example/.test(await u.buttons(true)), 'address on the chip when the header is folded');
+  await page.evaluate(() => { document.querySelector('form').style.display = ''; document.querySelector('form > [data-sendfromgmail]').remove(); }); await until(async () => await at() === 'subjectbox', 'put back when Gmail rebuilds the header');
+  await u.click('any@wild.example'); await u.click('you@gmail.com'); await until(() => page.isVisible('#nsend'), 'Gmail again');
+});
 await step('menu lists addresses; choosing one hides and blocks native Send', async () => {
-  u = await gmailPage(); await u.click('From'); await page.screenshot({ path: path.join(shots, 'compose-menu.png') });
+  u = await gmailPage(); await u.click('you@gmail.com'); await page.screenshot({ path: path.join(shots, 'compose-menu.png') });
   const t = await u.texts(); assert.match(t, /any@wild\.example/); assert.doesNotMatch(t, /\*@/);
   await u.click('me@own.example'); await until(async () => !(await page.isVisible('#nsend')), 'native hidden');
   await page.screenshot({ path: path.join(shots, 'compose-address.png') });
@@ -218,7 +238,7 @@ await step('a lost answer is checked with the server, not resent', async () => {
 });
 await step('a title’s address gets no copy unless the account menu has shown it', async () => {
   u = await gmailPage(); await page.evaluate(() => { document.querySelector('a[href*=SignOutOptions]').remove(); document.title = 'Invoice - billing@vendor.example - Gmail'; document.querySelector('[name=draft]').value = '#msg-a:r555'; });
-  const n = jmap.submissions.length; await u.click('From').catch(() => {}); await u.click('me@own.example').catch(() => {}); await until(async () => !(await page.isVisible('#nsend')), 'address chosen'); await u.click('Send');
+  const n = jmap.submissions.length; await u.click('you@gmail.com').catch(() => {}); await u.click('me@own.example').catch(() => {}); await until(async () => !(await page.isVisible('#nsend')), 'address chosen'); await u.click('Send');
   await until(() => jmap.submissions.length > n, 'sent', 30000); assert.ok(!jmap.submissions.at(-1).envelope.rcptTo.some((r) => /vendor/.test(r.email)));
 });
 await step('replies start from the address the message was sent to', async () => {

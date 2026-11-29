@@ -105,8 +105,10 @@ envelope recipient (`you+sent@gmail.com`), so a filter can mark it read.
 
 ## Interface
 
-- **Compose:** a compact address chip beside Send. With an address chosen, Send
-  becomes Sendfromgmail's button and names the address.
+- **Compose:** a From line above the subject, placed between the recipients and the
+  subject found by their field names. With an address chosen, Send becomes
+  Sendfromgmail's button. If the line cannot be placed or is folded away, the chip
+  beside Send shows the address.
 - **Progress:** a small panel above Send for checks, countdown, Undo and errors.
 - **Settings:** connect a server, choose addresses, Gmail copy, undo time.
   Light and dark, keyboard operable, usable at phone width.

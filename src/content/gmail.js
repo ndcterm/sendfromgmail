@@ -31,6 +31,15 @@ export function replyTarget(root) {
   return /^msg-[a-z]:/.test(v) ? v : '';
 }
 
+/** Where a From line belongs: above the subject, in the block that also holds the recipients. */
+export function fromSlot(root) {
+  const subject = root.querySelector('input[name="subjectbox"]'), to = root.querySelector('div[name="to"]');
+  if (!subject || !to) return null;
+  let n = subject;
+  while (n.parentElement && n.parentElement !== root && !n.parentElement.contains(to)) n = n.parentElement;
+  return n.parentElement?.contains(to) ? { parent: n.parentElement, before: n } : null;
+}
+
 /** The account's address from its menu. */
 export function menuEmail() {
   const label = document.querySelector('a[href*="accounts.google.com/SignOutOptions"]')?.getAttribute('aria-label') || '';

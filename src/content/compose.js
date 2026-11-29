@@ -1,7 +1,7 @@
 import * as gmail from './gmail.js';
 import { summarize, bytesToBase64, splitEntity, header, parseAddresses, normalizeNewlines } from '../lib/mime.js';
 import { compare, screenKey } from '../lib/compare.js';
-import { Chip, Panel, Menu } from './ui.js';
+import { Chip, FromLine, Panel, Menu } from './ui.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SAVE_LIMIT = 45000;
@@ -11,6 +11,9 @@ export class Compose {
   constructor(root, { ask, state, choices, toast }) {
     Object.assign(this, { root, ask, state, choices, toast, address: '', ready: false, busy: false, run: 0, touched: false });
     this.chip = new Chip({ onPick: (el) => this.openMenu(el), onSend: () => this.send() });
+    this.line = new FromLine({ onPick: (el, below) => this.openMenu(el, below) });
+    // Gmail folds the header away in replies; the chip then shows the address instead.
+    this.sizes = new ResizeObserver(() => this.render()); this.sizes.observe(this.line.host);
     this.panel = new Panel();
     this.init();
   }
@@ -67,6 +70,8 @@ export class Compose {
     if (!c) return false;
     this.controls = c;
     if (this.chip.host.parentElement !== c.box) c.box.append(this.chip.host);
+    const slot = gmail.fromSlot(this.root), line = this.line.host;
+    if (slot && (line.parentElement !== slot.parent || line.nextElementSibling !== slot.before)) slot.parent.insertBefore(line, slot.before);
     if (this.touched) this.remember(); // the draft may have had no id when the choice was made
     this.render();
     return true;
@@ -79,12 +84,14 @@ export class Compose {
     if (!this.blocking()) this.controls.native.style.removeProperty('display');
     const [local, domain] = (a?.email || '').split('@');
     const shared = a && this.state.addresses.some((x) => x.id !== a.id && x.email.split('@')[0].toLowerCase() === local.toLowerCase());
-    this.chip.render({ ready: this.ready, needsPick: this.needsPick, address: a, label: shared ? `@${domain}` : a?.email, gmailAddress: gmail.fromEmail(this.root), busy: this.busy });
+    this.chip.render({ ready: this.ready, needsPick: this.needsPick, address: a, label: shared ? `@${domain}` : a?.email, gmailAddress: gmail.fromEmail(this.root), busy: this.busy, inLine: this.line.host.getClientRects().length > 0 });
+    this.line.render({ ready: this.ready, needsPick: this.needsPick, address: a, gmailAddress: gmail.fromEmail(this.root), busy: this.busy });
   }
 
-  openMenu(anchor) {
+  openMenu(anchor, below = false) {
     if (this.busy) return;
     Menu.open(anchor, {
+      below,
       addresses: this.state.addresses, selected: this.address, gmailAddress: gmail.fromEmail(this.root),
       onSelect: (id) => this.choose(id), onSettings: () => this.ask('openSettings').catch(() => {}),
     });
@@ -182,5 +189,5 @@ export class Compose {
 
   cancel() { this.run++; this.stop(); this.panel.close(); }
   stop() { this.busy = false; this.render(); }
-  dispose() { this.run++; this.busy = false; this.panel.close(); this.chip.host.remove(); }
+  dispose() { this.run++; this.busy = false; this.panel.close(); this.sizes.disconnect(); this.chip.host.remove(); this.line.host.remove(); }
 }
