@@ -38,7 +38,14 @@ export function start(api) {
   }
 
   // Guard every way Gmail starts a send. Window capture runs before Gmail's own handlers.
+  const began = Date.now();
   const guard = (event) => {
+    // Until the settings are known, hold Gmail's send for a moment rather than let it use the wrong address.
+    if (!state && Date.now() - began < 4000 && event.target instanceof Node) {
+      const root = gmail.findComposes().find((r) => r.contains(event.target));
+      const send = event.type.startsWith('key') ? event.key === 'Enter' && (event.ctrlKey || event.metaKey) : gmail.controls(root || document.body)?.native.contains(event.target);
+      if (root && send) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    }
     for (const [root, c] of composes) {
       if (!(event.target instanceof Node) || !root.contains(event.target) || !c.blocking()) continue;
       const key = event.type.startsWith('key');
@@ -53,8 +60,13 @@ export function start(api) {
   };
   for (const t of ['keydown', 'keypress', 'keyup', 'pointerdown', 'mousedown', 'mouseup', 'click']) window.addEventListener(t, guard, true);
 
-  let queued = false;
-  const queue = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; scan(); }, 150); } };
+  // Look at once, then at most every 150 ms while the page keeps changing.
+  let waiting = false, again = false;
+  const queue = () => {
+    if (waiting) { again = true; return; }
+    waiting = true; scan();
+    setTimeout(() => { waiting = false; if (again) { again = false; queue(); } }, 150);
+  };
   new MutationObserver(queue).observe(document.documentElement, { childList: true, subtree: true });
   window.addEventListener('focus', refresh);
   // A send in progress must not be lost by closing the tab unnoticed.

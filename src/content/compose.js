@@ -33,7 +33,8 @@ export class Compose {
           const got = ['Delivered-To', 'X-Original-To', 'X-Forwarded-To', 'To', 'Cc'].flatMap((n) => headers.filter((h) => h.name.toLowerCase() === n.toLowerCase()).flatMap((h) => parseAddresses(h.value))).map((a) => a.email.toLowerCase());
           // A reply to your own sent message keeps that sender.
           got.push(...parseAddresses(header(headers, 'From')).map((a) => a.email.toLowerCase()));
-          const match = this.state.addresses.find((a) => got.includes(a.email.toLowerCase()));
+          // The first header that names one of these addresses decides, not their order in settings.
+          const match = got.map((g) => this.state.addresses.find((a) => a.email.toLowerCase() === g)).find(Boolean);
           if (match) pick = match.id;
         }
       }
@@ -49,12 +50,12 @@ export class Compose {
 
   setState(state) {
     this.state = state;
-    if (this.address && !this.current()) { this.address = ''; this.panel.error(this.chip.host, 'The address chosen for this message was removed from Sendfromgmail. Choose one before sending.'); }
+    if (this.address && !this.current()) { this.address = ''; this.needsPick = true; this.panel.error(this.chip.host, 'The address chosen for this message was removed from Sendfromgmail. Choose one before sending.'); }
     this.render();
   }
 
   current() { return this.state.addresses.find((a) => a.id === this.address); }
-  blocking() { return !this.ready || Boolean(this.address) || this.busy; }
+  blocking() { return !this.ready || this.needsPick || Boolean(this.address) || this.busy; }
   onNativeSend(node) { return Boolean(this.controls?.native.contains(node)); }
 
   /** Places the chip. Returns false when Gmail's Send controls cannot be found. */
@@ -63,6 +64,7 @@ export class Compose {
     if (!c) return false;
     this.controls = c;
     if (this.chip.host.parentElement !== c.box) c.box.append(this.chip.host);
+    if (this.touched) this.remember(); // the draft may have had no id when the choice was made
     this.render();
     return true;
   }
@@ -74,7 +76,7 @@ export class Compose {
     if (!this.blocking()) this.controls.native.style.removeProperty('display');
     const [local, domain] = (a?.email || '').split('@');
     const shared = a && this.state.addresses.some((x) => x.id !== a.id && x.email.split('@')[0].toLowerCase() === local.toLowerCase());
-    this.chip.render({ ready: this.ready, address: a, label: shared ? `@${domain}` : a?.email, gmailAddress: gmail.fromEmail(this.root), busy: this.busy });
+    this.chip.render({ ready: this.ready, needsPick: this.needsPick, address: a, label: shared ? `@${domain}` : a?.email, gmailAddress: gmail.fromEmail(this.root), busy: this.busy });
   }
 
   openMenu(anchor) {
@@ -86,13 +88,14 @@ export class Compose {
   }
 
   choose(id) {
-    this.address = id; this.touched = true; this.panel.close(); this.render();
+    this.address = id; this.touched = true; this.needsPick = false; this.remembered = ''; this.panel.close(); this.render();
     this.remember();
   }
 
   remember() {
     const draft = gmail.draftId(this.root);
-    if (!draft) return;
+    if (!draft || this.remembered === draft) return;
+    this.remembered = draft;
     this.choices.set(draft, this.address);
     this.ask('setDraftChoice', { draftId: draft, address: this.address }).catch(() => {});
   }
@@ -104,13 +107,13 @@ export class Compose {
     const at = this.chip.host;
     const live = () => run === this.run;
     try {
-      if (!this.root.querySelector('input[name="subjectbox"]')?.value.trim() && !this.noSubjectOk) {
+      if (!gmail.subject(this.root).trim() && !this.noSubjectOk) {
         this.stop();
         this.panel.ask(at, { title: 'Send without a subject?', yes: 'Send without subject', onYes: () => { this.noSubjectOk = true; this.send({ again, acceptAsk }); } });
         return;
       }
       this.panel.progress(at, 'Checking the saved draft', `Sending from ${me.email}`, () => this.cancel());
-      const { bytes, key, diff } = await this.checkedDraft(live);
+      const { bytes, key, diff, id: draftId } = await this.checkedDraft(live);
       if (!live()) return;
       if (diff.ask.length && !acceptAsk) {
         this.stop();
@@ -124,7 +127,7 @@ export class Compose {
       }
       if (screenKey(gmail.readScreen(this.root)) !== key) throw Object.assign(new Error('The message changed after you pressed Send, so it was not sent.'), { kind: 'read' });
       this.panel.progress(at, 'Sending', `From ${me.email}`, null);
-      const draftId = gmail.draftId(this.root);
+      if (gmail.draftId(this.root) !== draftId) throw Object.assign(new Error('Gmail replaced this draft while it was being checked, so it was not sent. Send again.'), { kind: 'read' });
       this.remember();
       const r = await this.ask('send', { draftId, addressId: me.id, mime: bytesToBase64(bytes), gmailAddress: gmail.accountEmail(), again });
       await this.finish(r, me, acceptAsk);
@@ -164,7 +167,7 @@ export class Compose {
       const bytes = id && await gmail.download(id);
       if (bytes) {
         diff = compare(screen, summarize(bytes));
-        if (!diff.stop.length && (!diff.ask.length || ++soft >= 7)) return { bytes, key: screenKey(screen), diff };
+        if (!diff.stop.length && (!diff.ask.length || ++soft >= 7)) return { bytes, key: screenKey(screen), diff, id };
       }
       if (Date.now() - begin > SAVE_LIMIT) {
         if (!diff) throw Object.assign(new Error('Gmail has not saved this draft. Make a small edit, wait for “Draft saved”, then send again.'), { kind: 'read' });

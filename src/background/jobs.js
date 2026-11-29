@@ -28,7 +28,8 @@ async function send(store, { draftId, bytes, identity, copyTo, client, clientFor
   if (job?.state === 'submitting') {
     const r = await reconcile(job.connectionId === identity.connectionId ? client : await clientFor(job.connectionId), job, save);
     if (r.state === 'sent') return { state: 'already' };
-    if (r.state === 'unknown') return r;
+    // The person presses Send again, knowing what happened, before anything new is submitted.
+    return r;
   }
 
   const boxes = await client.mailboxes(accountId);

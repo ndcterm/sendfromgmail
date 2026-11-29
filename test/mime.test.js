@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAddresses, summarize, rewrite, decodeWords, normalizeNewlines, formatAddress, splitEntity, header } from '../src/lib/mime.js';
+import { parseAddresses, parseParams, summarize, rewrite, decodeWords, normalizeNewlines, formatAddress, splitEntity, header } from '../src/lib/mime.js';
 import { compare, fingerprint } from '../src/lib/compare.js';
 
 const enc = (s) => new TextEncoder().encode(s), dec = (b) => new TextDecoder().decode(b);
@@ -81,7 +81,7 @@ test('header injection is not possible through a name or address', () => {
   assert.doesNotMatch(formatAddress({ name: 'a\r\nBcc: x@x.example', email: 'a@a.example' }), /\r\nBcc/);
   assert.throws(() => formatAddress({ name: '', email: 'a@a.example\r\nBcc: x@x' }));
 });
-const screen = (over) => ({ to: ['A@a.example', 'b@b.example'], cc: ['c@c.example'], bcc: ['hidden@c.example'], subject: 'Héllo', attachments: 1, html: '<div>Hi&nbsp;ñ <b>there</b>​ <a href="https://x.example">x</a><img src="blob:1"></div>', ...over });
+const screen = (over) => ({ to: ['A@a.example', 'b@b.example'], cc: ['c@c.example'], bcc: ['hidden@c.example'], subject: 'Héllo', attachments: ['f.txt'], collapsed: true, html: '<div>Hi&nbsp;ñ <b>there</b>​ <a href="https://x.example">x</a><img src="blob:1"></div>', ...over });
 test('compare accepts a matching draft with a collapsed quote', () => assert.deepEqual(compare(screen(), summarize(enc(draft))), { stop: [], ask: [] }));
 test('compare sees edits inside an expanded quote', () => {
   const q = (t) => screen({ html: screen().html + `<div class="gmail_quote">${t}</div>` });
@@ -90,13 +90,34 @@ test('compare sees edits inside an expanded quote', () => {
 });
 for (const [name, over, want] of [
   ['stale text', { html: screen().html + 'more' }, 'message text'], ['changed recipient', { to: ['a@a.example'] }, 'recipients'],
-  ['missing Bcc', { bcc: [] }, 'Bcc'], ['subject', { subject: 'Other' }, 'subject'], ['attachment', { attachments: 2 }, 'attachments'],
+  ['missing Bcc', { bcc: [] }, 'Bcc'], ['subject', { subject: 'Other' }, 'subject'], ['attachment', { attachments: ['other.txt'] }, 'attachments'],
   ['changed link', { html: screen().html.replace('x.example', 'y.example') }, 'links'],
 ]) test(`compare stops on ${name}`, () => assert.ok(compare(screen(over), summarize(enc(draft))).stop.includes(want)));
 test('an address Gmail linked by itself is ignored, a hidden mailto change is not', () => {
   const d = (h) => ({ ...summarize(enc(draft)), html: h });
-  assert.deepEqual(compare(screen({ html: 'x@y.example' }), { ...d('<a href="mailto:x@y.example">x@y.example</a>'), attachments: ['f'] }).stop, []);
+  assert.deepEqual(compare(screen({ html: 'x@y.example' }), { ...d('<a href="mailto:x@y.example">x@y.example</a>') }).stop, []);
   assert.ok(compare(screen({ html: '<a href="mailto:a@y.example">write</a>' }), d('<a href="mailto:b@y.example">write</a>')).stop.includes('links'));
+});
+test('a deleted quote is not sent: only a quote Gmail is hiding may be missing', () => {
+  assert.deepEqual(compare(screen({ collapsed: false }), summarize(enc(draft))).stop, ['message text']);
+  const plain = { ...summarize(enc(draft)), html: null, text: 'Hi there\nsecret' };
+  assert.deepEqual(compare(screen({ collapsed: false, html: 'Hi there' }), plain).stop, ['message text']);
+  assert.deepEqual(compare(screen({ collapsed: false, html: 'Hi there<br>secret' }), plain).stop, []);
+});
+test('a web address Gmail linked by itself is ignored, a different target is not', () => {
+  const d = (h) => ({ ...summarize(enc(draft)), html: h });
+  assert.deepEqual(compare(screen({ html: 'see x.example/a' }), d('see <a href="http://x.example/a">x.example/a</a>')).stop, []);
+  assert.ok(compare(screen({ html: 'x.example/a x.example/b' }), d('<a href="http://x.example/b">x.example/a</a> x.example/b')).stop.includes('links'));
+});
+test('names: no double decoding, RFC 2231, percent-encoded cid, repeated Bcc', () => {
+  assert.equal(decodeWords('=?UTF-8?B?w4PCqQ==?='), 'Ã©');
+  assert.equal(parseParams("attachment; filename*0*=UTF-8''a%20%C3; filename*1*=%B1; filename*2=\".txt\"").params.filename, 'a ñ.txt');
+  const m = draft.replace('cid:ii_1', 'CID:ii%5F1').replace('Subject:', 'Bcc: second@c.example\nSubject:');
+  const s = summarize(enc(m)); assert.equal(s.inlineImages, 1); assert.equal(s.bcc.length, 2);
+});
+test('characters that would shrink into line breaks are refused', () => {
+  for (const email of ['a@b.example\u010d\u010aBcc\u013ax@y', 'a@b@c.example', 'á@b.example']) assert.throws(() => formatAddress({ name: '', email }));
+  assert.throws(() => rewrite(enc(draft), { from: { email: 'a@b.example' }, messageId: '<a\u010d\u010a@b>', date: new Date() }));
 });
 test('formatting differences are asked about', () => assert.deepEqual(compare(screen({ html: screen().html.replace(/<\/?b>/g, '') }), summarize(enc(draft))), { stop: [], ask: ['formatting'] }));
 test('fingerprint ignores markup inside attributes and comments', () => assert.equal(fingerprint('<a title="<b>x">hi</a><!-- <i>no -->&lt;ok&gt;').text, 'hi<ok>'));

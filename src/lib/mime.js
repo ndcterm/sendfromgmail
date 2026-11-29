@@ -54,8 +54,11 @@ function decodeBytes(bytes, charset) {
 /** RFC 2047 encoded words, plus raw UTF-8 headers. */
 export function decodeWords(value) {
   const joined = value.replace(/(\?=)\s+(?==\?)/g, '$1');
-  // Adjacent words may split one multi-byte character, so merge runs first.
-  return joined.replace(/(?:=\?[^?]+\?[bqBQ]\?[^?]*\?=)+/g, (run) => {
+  // Raw UTF-8 is decoded only outside encoded words, so nothing is decoded twice.
+  const raw = (s) => s.replace(/[\x80-\xff]{2,}/g, (x) => { try { return new TextDecoder('utf-8', { fatal: true }).decode(fromLatin1(x)); } catch { return x; } });
+  // Adjacent words may split one multi-byte character, so runs are merged first.
+  return joined.split(/((?:=\?[^?]+\?[bqBQ]\?[^?]*\?=)+)/).map((run, i) => {
+    if (i % 2 === 0) return raw(run);
     let out = '', pending = [], last = '';
     const flush = () => { if (pending.length) out += decodeBytes(Uint8Array.from(pending), last); pending = []; };
     for (const [, cs, enc, text] of run.matchAll(/=\?([^?*]+)(?:\*[^?]*)?\?([bqBQ])\?([^?]*)\?=/g)) {
@@ -66,7 +69,7 @@ export function decodeWords(value) {
     }
     flush();
     return out;
-  }).replace(/[\x80-\xff]{2,}/g, (s) => { try { return new TextDecoder('utf-8', { fatal: true }).decode(fromLatin1(s)); } catch { return s; } });
+  }).join('');
 }
 
 export function decodeQuotedPrintable(bytes) {
@@ -111,12 +114,28 @@ export function parseAddresses(value) {
   return out;
 }
 
+/** Splits a header into its type and parameters, including RFC 2231 forms (name*, name*0*). */
 export function parseParams(value) {
   const parts = value.match(/(?:[^;"]|"(?:\\.|[^"\\])*")+/g) || [''];
-  const params = {};
+  const params = {}, pieces = {};
   for (const p of parts.slice(1)) {
     const m = /^\s*([^=\s]+)\s*=\s*(.*?)\s*$/s.exec(p);
-    if (m) params[m[1].toLowerCase()] = m[2].replace(/^"(.*)"$/s, '$1').replace(/\\(.)/g, '$1');
+    if (!m) continue;
+    const v = m[2].replace(/^"(.*)"$/s, '$1').replace(/\\(.)/g, '$1');
+    const ext = /^([^*]+)\*(?:(\d+)(\*)?)?$/.exec(m[1].toLowerCase());
+    if (ext) (pieces[ext[1]] ||= []).push({ n: Number(ext[2] || 0), coded: ext[2] === undefined || Boolean(ext[3]), v });
+    else params[m[1].toLowerCase()] = v;
+  }
+  for (const [name, list] of Object.entries(pieces)) {
+    list.sort((a, b) => a.n - b.n);
+    let charset = 'utf-8';
+    const bytes = [];
+    list.forEach((x, i) => {
+      let v = x.v;
+      if (i === 0 && x.coded) { const m = /^([^']*)'[^']*'(.*)$/s.exec(v); if (m) { charset = m[1] || charset; v = m[2]; } }
+      for (const b of x.coded ? fromLatin1(v.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))) : fromLatin1(v)) bytes.push(b);
+    });
+    params[name] = decodeBytes(Uint8Array.from(bytes), charset);
   }
   return { type: parts[0].trim().toLowerCase(), params };
 }
@@ -167,9 +186,11 @@ export function summarize(input) {
   const html = body('text/html'), text = body('text/plain');
   const htmlText = html ? partText(html) : '';
   const others = parts.filter((p) => p !== html && p !== text);
-  const inline = others.filter((p) => p.cid && htmlText.includes('cid:' + p.cid));
+  const cids = new Set([...htmlText.matchAll(/cid:([^"'\s>)]+)/gi)].map((m) => { try { return decodeURIComponent(m[1]); } catch { return m[1]; } }));
+  const inline = others.filter((p) => p.cid && cids.has(p.cid));
+  const list = (name) => headers.filter((h) => h.name.toLowerCase() === name).flatMap((h) => parseAddresses(h.value));
   return {
-    to: parseAddresses(header(headers, 'To')), cc: parseAddresses(header(headers, 'Cc')), bcc: parseAddresses(header(headers, 'Bcc')),
+    to: list('to'), cc: list('cc'), bcc: list('bcc'),
     subject: decodeWords(header(headers, 'Subject')), messageId: header(headers, 'Message-ID'),
     html: html ? htmlText : null, text: text ? partText(text) : '',
     attachments: others.filter((p) => !inline.includes(p)).map((p) => p.filename), inlineImages: inline.length,
@@ -188,8 +209,11 @@ function encodeWord(text) {
   return words.map((w) => `=?UTF-8?B?${bytesToBase64(utf8.encode(w))}?=`).join('\r\n ');
 }
 
+/** Printable ASCII only: anything above it would be cut to one byte, and could become a line break. */
+export const isAddress = (s) => typeof s === 'string' && s.length <= 254 && /^[!#-'*+\-./0-9=?A-Z^-~]+@[A-Za-z0-9.-]+$/.test(s);
+
 export function formatAddress({ name, email }) {
-  if (!/^[^\s<>,;:"()[\]\\]+@[^\s<>,;:"()[\]\\]+$/.test(email)) throw new Error(`Invalid address: ${email}`);
+  if (!isAddress(email)) throw new Error(`Invalid address: ${email}`);
   const clean = (name || '').replace(/[\r\n\t]+/g, ' ').trim();
   if (!clean) return email;
   if (!foldable(clean)) return `${encodeWord(clean)}\r\n <${email}>`;
@@ -203,6 +227,7 @@ export function rewrite(input, { from, replyTo = [], messageId, date }) {
   const bytes = normalizeNewlines(input);
   const { headers, body } = splitEntity(bytes);
   if (!headers.length) throw new Error('The draft has no headers.');
+  if (!/^<[!-;=?-~]+>$/.test(messageId)) throw new Error('Invalid Message-ID.');
   const seen = new Map();
   for (const n of ['to', 'cc', 'bcc']) for (const h of headers) if (h.name.toLowerCase() === n)
     for (const a of parseAddresses(h.value)) seen.set(a.email.toLowerCase(), a.email);

@@ -5,6 +5,11 @@ import { JmapError } from './jmap.js';
 
 // Nothing listens here. The extension catches the return before it leaves the browser.
 export const RETURN_URI = 'http://127.0.0.1/sendfromgmail';
+/** Automatic registrations use an address tied to their provider, so one cannot pass off another's client. */
+export async function returnUri(issuer) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(issuer)));
+  return `${RETURN_URI}/${b64url(d.slice(0, 9))}`;
+}
 const WANTED = ['openid', 'email', 'profile', 'offline_access', 'urn:ietf:params:oauth:scope:mail'];
 
 const isLocal = (u) => u.hostname === 'localhost' || u.hostname === '127.0.0.1';
@@ -21,14 +26,14 @@ async function http(fetchFn, url, init = {}) {
   let res;
   try {
     res = await fetchFn(url, { ...init, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', redirect: init.redirect || 'error', signal: AbortSignal.timeout(20000) });
-  } catch { throw new JmapError('network', `${new URL(url).host} could not be reached.`); }
+  } catch { throw new JmapError('network', `${new URL(url).host} could not be reached.${init.what ? ` ${init.what}` : ''}`); }
   return res;
 }
 async function json(res) { try { const v = await res.json(); return v && typeof v === 'object' ? v : null; } catch { return null; } }
 
 /** Finds the sign-in service a mail server names. Returns null when it names none. */
 export async function findIssuer(sessionUrl, fetchFn = (...a) => fetch(...a)) {
-  const first = await http(fetchFn, sessionUrl, { redirect: 'follow', headers: { Accept: 'application/json' } });
+  const first = await http(fetchFn, sessionUrl, { redirect: 'follow', what: 'If it redirects elsewhere, enter that address instead.', headers: { Accept: 'application/json' } });
   const origin = new URL(sessionUrl).origin;
   if (first.url && new URL(first.url).origin !== origin) {
     const u = new URL(first.url);
@@ -37,10 +42,15 @@ export async function findIssuer(sessionUrl, fetchFn = (...a) => fetch(...a)) {
   if (first.status === 404) throw new JmapError('unsupported', `No JMAP mail server was found at ${new URL(sessionUrl).host}. Enter your mail server’s own address.`);
   const named = /resource_metadata\s*=\s*"([^"]+)"/i.exec(first.headers?.get('www-authenticate') || '')?.[1];
   for (const url of [named, `${origin}/.well-known/oauth-protected-resource`]) {
-    if (!url || safeUrl(url, 'address').origin !== origin) continue;
-    const res = await http(fetchFn, url).catch(() => null);
+    let at;
+    try { at = safeUrl(url, 'address'); } catch { continue; }
+    if (at.origin !== origin) continue;
+    const res = await http(fetchFn, at.href).catch(() => null);
     const meta = res?.ok ? await json(res) : null;
-    const issuer = meta?.authorization_servers?.[0];
+    let host;
+    try { host = new URL(meta?.resource).host; } catch { continue; }
+    if (host !== at.host) continue;
+    const issuer = meta.authorization_servers?.[0];
     if (issuer) return safeUrl(issuer, 'sign-in address').href.replace(/\/$/, '');
   }
   const own = await metadata(origin, fetchFn).catch(() => null);
@@ -65,19 +75,19 @@ export async function metadata(issuer, fetchFn = (...a) => fetch(...a)) {
   throw new JmapError('unsupported', 'The provider’s sign-in details could not be read.');
 }
 
-/** Every origin that will receive a code or token. */
+/** Every origin that takes part, including the page the person signs in on. */
 export function origins(m) {
-  return [...new Set(['token_endpoint', 'registration_endpoint', 'revocation_endpoint'].filter((k) => m[k]).map((k) => new URL(m[k]).origin))];
+  return [...new Set(['authorization_endpoint', 'token_endpoint', 'registration_endpoint', 'revocation_endpoint'].filter((k) => m[k]).map((k) => new URL(m[k]).origin))];
 }
 
-const scopesFor = (m) => (Array.isArray(m.scopes_supported) ? WANTED.filter((s) => m.scopes_supported.includes(s)) : WANTED.slice(0, 4)).join(' ');
+const scopesFor = (m) => (Array.isArray(m.scopes_supported) ? WANTED.filter((s) => m.scopes_supported.includes(s)) : WANTED).join(' ');
 
 export async function register(m, fetchFn = (...a) => fetch(...a)) {
   const refused = (why) => new JmapError('client', `This provider does not register apps by itself${why ? ` (${why})` : ''}. Ask its administrator for a client ID, or use an app password.`);
   if (!m.registration_endpoint) throw refused('');
   const res = await http(fetchFn, m.registration_endpoint, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ client_name: 'Sendfromgmail', redirect_uris: [RETURN_URI], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', scope: scopesFor(m) }),
+    body: JSON.stringify({ client_name: 'Sendfromgmail', redirect_uris: [await returnUri(m.issuer)], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', ...(scopesFor(m) ? { scope: scopesFor(m) } : {}) }),
   });
   const r = await json(res);
   if (!res.ok || typeof r?.client_id !== 'string') throw refused('');
@@ -86,11 +96,15 @@ export async function register(m, fetchFn = (...a) => fetch(...a)) {
 }
 
 /** Creates one sign-in attempt. Keep `pending` private; open `url` in a tab. */
-export async function begin(m, clientId) {
-  const pending = { issuer: m.issuer, issExpected: m.authorization_response_iss_parameter_supported === true, clientId, verifier: random(32), state: random(24), started: Date.now() };
+export async function begin(m, clientId, { registered = false } = {}) {
+  const issues = m.authorization_response_iss_parameter_supported === true;
+  // With the shared return address, only the provider's name in the answer tells providers apart.
+  if (!registered && !issues) throw new JmapError('unsupported', 'This provider does not name itself in its answers, so a client ID cannot be used safely. Use an app password.');
+  const redirect = registered ? await returnUri(m.issuer) : RETURN_URI;
+  const pending = { issuer: m.issuer, redirect, issExpected: issues, clientId, verifier: random(32), state: random(24), started: Date.now() };
   const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pending.verifier))));
   const url = new URL(m.authorization_endpoint);
-  for (const [k, v] of Object.entries({ response_type: 'code', client_id: clientId, redirect_uri: RETURN_URI, scope: scopesFor(m), state: pending.state, code_challenge: challenge, code_challenge_method: 'S256' })) url.searchParams.set(k, v);
+  for (const [k, v] of Object.entries({ response_type: 'code', client_id: clientId, redirect_uri: redirect, scope: scopesFor(m), state: pending.state, code_challenge: challenge, code_challenge_method: 'S256' })) if (v) url.searchParams.set(k, v);
   return { pending, url: url.href };
 }
 
@@ -121,7 +135,7 @@ function tokens(r, previous = {}) {
 }
 
 export async function exchange(m, pending, code, fetchFn = (...a) => fetch(...a)) {
-  const r = await tokenCall(m, { grant_type: 'authorization_code', code, client_id: pending.clientId, redirect_uri: RETURN_URI, code_verifier: pending.verifier }, fetchFn);
+  const r = await tokenCall(m, { grant_type: 'authorization_code', code, client_id: pending.clientId, redirect_uri: pending.redirect, code_verifier: pending.verifier }, fetchFn);
   return { type: 'oauth', issuer: m.issuer, clientId: pending.clientId, tokenEndpoint: m.token_endpoint, revocationEndpoint: m.revocation_endpoint || '', ...tokens(r) };
 }
 

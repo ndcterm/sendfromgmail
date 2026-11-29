@@ -1,17 +1,18 @@
 import { JmapClient, JmapError, sessionUrlFor } from '../lib/jmap.js';
-import { base64ToBytes } from '../lib/mime.js';
+import { base64ToBytes, isAddress } from '../lib/mime.js';
+import { readConnections, writeConnections } from './vault.js';
 import { runJob } from './jobs.js';
 import * as oauth from '../lib/oauth.js';
 
 const api = globalThis.browser ?? chrome;
 const area = api.storage.local;
-// Keep credentials away from content scripts where the browser supports it.
+// No content script uses storage. Credentials are not in it at all (see vault.js).
 area.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch?.(() => {});
 
-const DEFAULTS = { connections: {}, addresses: [], settings: { undoSeconds: 5, copyToGmail: true, defaultAddress: '', matchReplies: true } };
+const DEFAULTS = { settings: { undoSeconds: 5, copyToGmail: true, defaultAddress: '', matchReplies: true } };
 async function load() {
-  const d = await area.get(['connections', 'addresses', 'settings']);
-  return { connections: d.connections || {}, addresses: d.addresses || [], settings: { ...DEFAULTS.settings, ...d.settings } };
+  const d = await area.get(['addresses', 'settings']);
+  return { connections: await readConnections(), addresses: d.addresses || [], settings: { ...DEFAULTS.settings, ...d.settings } };
 }
 
 // Serializes read-modify-write so two tabs cannot lose each other's changes.
@@ -34,20 +35,22 @@ const originPattern = (origin) => origin.replace(/:\d+$/, '') + '/*'; // match p
 
 // One renewal at a time per connection, because a provider may accept each refresh token once.
 const renewals = new Map();
-async function tokenFor(id, force) {
+async function tokenFor(id, refused) {
   const auth = (await load()).connections[id]?.auth;
   if (!auth) throw new JmapError('config', 'This mail server connection was removed.');
-  if (!force && auth.expiresAt - Date.now() > 60000) return auth.accessToken;
+  if (auth.accessToken !== refused && auth.expiresAt - Date.now() > 60000) return auth.accessToken;
   if (!renewals.has(id)) {
     renewals.set(id, (async () => {
-      const current = (await load()).connections[id].auth;
+      const current = (await load()).connections[id]?.auth;
+      if (!current) throw new JmapError('config', 'This mail server connection was removed.');
+      if (current.accessToken !== auth.accessToken) return current.accessToken; // renewed meanwhile
       const next = await oauth.renew(current);
       await locked(async () => {
         const d = await load();
         // Do not bring back a connection that was removed, or replace a newer sign-in.
         if (d.connections[id]?.auth.refreshToken !== current.refreshToken) return;
         d.connections[id].auth = next;
-        await area.set({ connections: d.connections });
+        await writeConnections(d.connections);
       });
       return next.accessToken;
     })().finally(() => renewals.delete(id)));
@@ -63,7 +66,7 @@ async function clientFor(id) {
   const c = (await load()).connections[id];
   if (!c) throw new JmapError('config', 'This mail server connection was removed.');
   await checkAccess(c.origins);
-  return new JmapClient(c, undefined, c.auth.type === 'oauth' ? (force) => tokenFor(id, force) : null);
+  return new JmapClient(c, undefined, c.auth.type === 'oauth' ? (refused) => tokenFor(id, refused) : null);
 }
 
 // --- browser sign-in -------------------------------------------------------
@@ -75,7 +78,7 @@ const returnPage = api.runtime.getURL('src/options/return.html');
 async function armReturn(on) {
   await api.declarativeNetRequest.updateSessionRules({
     removeRuleIds: [RULE],
-    addRules: on ? [{ id: RULE, priority: 1, condition: { regexFilter: '^http://127\\.0\\.0\\.1/sendfromgmail\\?(.*)$', resourceTypes: ['main_frame'] }, action: { type: 'redirect', redirect: { regexSubstitution: `${returnPage}#\\1` } } }] : [],
+    addRules: on ? [{ id: RULE, priority: 1, condition: { regexFilter: '^http://127\\.0\\.0\\.1/sendfromgmail(?:/[\\w-]+)?\\?(.*)$', resourceTypes: ['main_frame'] }, action: { type: 'redirect', redirect: { regexSubstitution: `${returnPage}#\\1` } } }] : [],
   });
 }
 // The loopback address is needed only during sign-in, so give it back afterwards.
@@ -93,16 +96,23 @@ async function endSignIn(result) {
 
 /** Handles the provider's answer, whichever way the browser delivered it. */
 async function finishSignIn(query) {
-  const { signIn } = await session.get('signIn');
-  if (!signIn) return { ok: false, message: 'There is no sign-in in progress.' };
-  let code;
-  try { code = oauth.readReturn(signIn.pending, new URLSearchParams(query)); } catch (e) {
-    // Another page can open the return address, so a wrong state must not end the real attempt.
-    if (e.kind !== 'state') await endSignIn({ ok: false, message: e.message });
-    return { ok: false, message: e.message };
-  }
-  // Use each attempt once, even if the answer arrives twice.
-  await session.remove('signIn'); await armReturn(false).catch(() => {});
+  // Claim the attempt under the lock, so an answer that arrives twice is used once.
+  const claim = await locked(async () => {
+    const { signIn } = await session.get('signIn');
+    if (!signIn) return { message: 'There is no sign-in in progress.' };
+    try {
+      const code = oauth.readReturn(signIn.pending, new URLSearchParams(query));
+      await session.remove('signIn');
+      return { signIn, code };
+    } catch (e) {
+      // Another page can open the return address, so a wrong state must not end the real attempt.
+      if (e.kind !== 'state') await endSignIn({ ok: false, message: e.message });
+      return { message: e.message };
+    }
+  });
+  if (!claim.signIn) return { ok: false, message: claim.message };
+  const { signIn, code } = claim;
+  await armReturn(false).catch(() => {});
   let auth = null;
   try {
     await checkAccess(signIn.origins);
@@ -116,18 +126,18 @@ async function finishSignIn(query) {
     return { ok: true };
   } catch (e) {
     if (auth) await oauth.revoke(auth);
-    await session.set({ signInResult: { ok: false, message: e.message, kind: e.kind, origin: e.origin, id: signIn.id } });
+    await session.set({ signInResult: { ok: false, message: e.message, kind: e.kind, origin: e.origin, url: e.url, id: signIn.id } });
     return { ok: false, message: e.message };
   } finally { await dropLoopback(); }
 }
 
 // If the redirect rule did not apply, the address still shows in the sign-in tab.
-api.tabs.onUpdated.addListener((tabId, change, tab) => {
-  const url = change.url || tab.url || '';
-  if (!url.startsWith(`${oauth.RETURN_URI}?`)) return;
+api.tabs.onUpdated.addListener((tabId, change) => {
+  const url = change.url || '';
+  if (!/^http:\/\/127\.0\.0\.1\/sendfromgmail(\/[\w-]+)?\?/.test(url)) return;
   session.get('signIn').then(({ signIn }) => {
     if (signIn?.tabId !== tabId) return;
-    api.tabs.update(tabId, { url: `${returnPage}#${url.slice(oauth.RETURN_URI.length + 1)}` });
+    api.tabs.update(tabId, { url: `${returnPage}#${url.slice(url.indexOf('?') + 1)}` });
   });
 });
 api.tabs.onRemoved.addListener((tabId) => {
@@ -138,19 +148,19 @@ function saveConnection(connection, found) {
   return locked(async () => {
     const d = await load();
     const a = connection.auth;
-    const existing = Object.entries(d.connections).find(([, c]) => c.sessionUrl === connection.sessionUrl && c.auth.type === a.type && c.auth.username === a.username && (a.type !== 'bearer' || c.auth.secret === a.secret));
+    const existing = Object.entries(d.connections).find(([, c]) => c.sessionUrl === connection.sessionUrl && c.auth.type === a.type && (a.type === 'bearer' ? c.auth.secret === a.secret : a.username && c.auth.username === a.username));
     const id = existing?.[0] || crypto.randomUUID();
     const old = existing?.[1].auth;
     d.connections[id] = connection;
     mergeAddresses(d, id, found);
-    await area.set({ connections: d.connections, addresses: d.addresses, settings: d.settings });
-    if (old?.type === 'oauth' && old.refreshToken && old.refreshToken !== a.refreshToken) oauth.revoke(old);
+    await writeConnections(d.connections);
+    await area.set({ addresses: d.addresses, settings: d.settings });
+    if (old?.type === 'oauth' && old.refreshToken && old.refreshToken !== a.refreshToken) await oauth.revoke(old);
     return { id, count: found.length };
   });
 }
 
 const publicAddress = ({ id, email, name }) => ({ id, email, name });
-const isEmail = (s) => typeof s === 'string' && /^[^\s<>,;:"]+@[^\s<>,;:"]+$/.test(s);
 
 /** Called by the Gmail content script. Never returns credentials. */
 const gmailApi = {
@@ -161,11 +171,12 @@ const gmailApi = {
   async draftChoice({ draftId }) { return (await drafts.get(draftId))?.address ?? null; },
   async setDraftChoice({ draftId, address }) { await drafts.put(draftId, { address }); },
   async send({ draftId, addressId, mime, gmailAddress, again }) {
+    if (!/^msg-[a-z]:/.test(draftId || '')) throw new JmapError('config', 'Gmail has not saved this draft yet.');
     const { addresses, settings } = await load();
     const identity = addresses.find((a) => a.id === addressId && a.enabled);
     if (!identity) throw new JmapError('config', 'This address is no longer set up in Sendfromgmail.');
     const bytes = base64ToBytes(mime);
-    const copyTo = settings.copyToGmail && isEmail(gmailAddress) ? gmailAddress.replace(/^([^+@]+)(\+[^@]*)?@/, '$1+sent@') : '';
+    const copyTo = settings.copyToGmail && isAddress(gmailAddress) ? gmailAddress.replace(/^([^+@]+)(\+[^@]*)?@/, '$1+sent@') : '';
     return runJob(jobs, { draftId, bytes, identity, copyTo, clientFor, client: await clientFor(identity.connectionId), again: again === true });
   },
   async openSettings() { await api.runtime.openOptionsPage(); },
@@ -181,6 +192,7 @@ const settingsApi = {
   async plan({ server }) { const u = sessionUrlFor(server); return { sessionUrl: u, origin: new URL(u).origin, pattern: originPattern(new URL(u).origin) }; },
   async connect({ sessionUrl, origins, auth }) {
     const connection = { sessionUrl: sessionUrlFor(sessionUrl), origins: [...new Set(origins)], auth: { type: auth.type === 'bearer' ? 'bearer' : 'basic', username: auth.username || '', secret: auth.secret } };
+    await checkAccess(connection.origins);
     const found = await new JmapClient(connection).identities();
     return saveConnection(connection, found);
   },
@@ -199,15 +211,17 @@ const settingsApi = {
     if (!list.includes(new URL(issuer).origin)) throw new JmapError('config', 'Allow access to the sign-in service first.');
     const meta = await oauth.metadata(issuer);
     for (const o of oauth.origins(meta)) if (!list.includes(o)) throw new JmapError('origin', `Sign-in also uses ${o}`, { origin: o, url: o });
-    const client = clientId?.trim() || await oauth.register(meta);
-    const { pending, url } = await oauth.begin(meta, client);
+    const given = clientId?.trim();
+    const { pending, url } = await oauth.begin(meta, given || await oauth.register(meta), { registered: !given });
     const id = crypto.randomUUID();
     const { issuer: iss, token_endpoint, revocation_endpoint } = meta;
     await session.remove('signInResult');
-    await armReturn(true);
-    const tab = await api.tabs.create({ url: 'about:blank' });
-    await session.set({ signIn: { id, tabId: tab.id, sessionUrl: sessionUrlFor(sessionUrl), origins: list, pending, meta: { issuer: iss, token_endpoint, revocation_endpoint } } });
-    await api.tabs.update(tab.id, { url });
+    try {
+      await armReturn(true);
+      const tab = await api.tabs.create({ url: 'about:blank' });
+      await session.set({ signIn: { id, tabId: tab.id, sessionUrl: sessionUrlFor(sessionUrl), origins: list, pending, meta: { issuer: iss, token_endpoint, revocation_endpoint } } });
+      await api.tabs.update(tab.id, { url });
+    } catch (e) { await endSignIn(null); throw new JmapError('config', 'The sign-in tab could not be opened.'); }
     return { id };
   },
   async cancelSignIn() { await endSignIn(null); },
@@ -224,7 +238,8 @@ const settingsApi = {
     delete d.connections[id];
     d.addresses = d.addresses.filter((a) => a.connectionId !== id);
     if (!d.addresses.some((a) => a.id === d.settings.defaultAddress)) d.settings.defaultAddress = '';
-    await area.set({ connections: d.connections, addresses: d.addresses, settings: d.settings });
+    await writeConnections(d.connections);
+    await area.set({ addresses: d.addresses, settings: d.settings });
     if (auth?.type === 'oauth') await oauth.revoke(auth);
     const used = new Set(Object.values(d.connections).flatMap((c) => c.origins.map(originPattern)));
     const unused = origins.map(originPattern).filter((p) => !used.has(p));
@@ -238,7 +253,7 @@ const settingsApi = {
     await area.set({ addresses: d.addresses, settings: d.settings });
   }),
   async addIdentity({ id, email, name }) {
-    if (!isEmail(email)) throw new JmapError('config', 'Enter a full email address.');
+    if (!isAddress(email)) throw new JmapError('config', 'Enter a full email address.');
     const { addresses } = await load();
     if (addresses.some((a) => a.connectionId === id && a.email.toLowerCase() === email.toLowerCase())) throw new JmapError('config', 'This address is already in the list.');
     await (await clientFor(id)).createIdentity(email, String(name || '').slice(0, 200));
@@ -246,7 +261,7 @@ const settingsApi = {
   },
   addWildcard: ({ id, email }) => locked(async () => {
     const d = await load(); const w = d.addresses.find((x) => x.id === id && x.email.startsWith('*@'));
-    if (!w || !isEmail(email) || !email.toLowerCase().endsWith(w.email.slice(1).toLowerCase())) throw new JmapError('config', `Enter an address ending in ${w?.email.slice(1) || 'the same domain'}.`);
+    if (!w || !isAddress(email) || !email.toLowerCase().endsWith(w.email.slice(1).toLowerCase())) throw new JmapError('config', `Enter an address ending in ${w?.email.slice(1) || 'the same domain'}.`);
     if (!d.addresses.some((x) => x.connectionId === w.connectionId && x.email.toLowerCase() === email.toLowerCase())) d.addresses.push({ ...w, id: crypto.randomUUID(), email, enabled: true, custom: true });
     await area.set({ addresses: d.addresses });
   }),

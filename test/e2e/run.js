@@ -135,7 +135,7 @@ const toSignIn = async () => { await opt.fill('#connect [name=server]', origin);
 const signInTab = async () => { const [tab] = await Promise.all([ctx.waitForEvent('page'), opt.click('[name=signin]')]); await tab.waitForSelector('#allow'); return tab; };
 await step('sign-in: names the provider, and Deny is explained', async () => {
   await remove(); await opt.setViewportSize({ width: 1000, height: 720 }); await toSignIn(); assert.match(await opt.textContent('[name=signin]'), /^Sign in at localhost:/); await opt.screenshot({ path: path.join(shots, 'signin.png') });
-  const tab = await signInTab(); assert.equal(oa.reg.redirect_uris[0], 'http://127.0.0.1/sendfromgmail'); await tab.click('#deny');
+  const tab = await signInTab(); assert.match(oa.reg.redirect_uris[0], /^http:\/\/127\.0\.0\.1\/sendfromgmail\/[\w-]{12}$/); await tab.click('#deny');
   await until(async () => /cancelled/.test(await opt.textContent('.error')), 'cancelled'); assert.equal(oa.tokens.length, 0); await tab.close().catch(() => {});
 });
 await step('sign-in: a forged return does not end or complete the real attempt', async () => {
@@ -144,8 +144,8 @@ await step('sign-in: a forged return does not end or complete the real attempt',
   assert.equal(oa.req.code_challenge_method, 'S256'); assert.deepEqual(oa.tokens, ['authorization_code']); assert.ok(oa.used > 0);
 });
 await step('sign-in: an expiring token is renewed once, and the new refresh token is kept', async () => {
-  const age = () => opt.evaluate(async () => { const { connections } = await chrome.storage.local.get('connections'); for (const c of Object.values(connections)) c.auth.expiresAt = Date.now(); await chrome.storage.local.set({ connections }); });
-  await age(); await Promise.all([1, 2].map(() => opt.evaluate(async () => { const { connections } = await chrome.storage.local.get('connections'); return chrome.runtime.sendMessage({ to: 'settings', method: 'refresh', args: { id: Object.keys(connections)[0] } }); })));
+  const age = () => opt.evaluate(async () => { const v = await import(chrome.runtime.getURL('src/background/vault.js')); const connections = await v.readConnections(); for (const c of Object.values(connections)) c.auth.expiresAt = Date.now(); await v.writeConnections(connections); });
+  await age(); await Promise.all([1, 2].map(() => opt.evaluate(async () => { const connections = await (await import(chrome.runtime.getURL('src/background/vault.js'))).readConnections(); return chrome.runtime.sendMessage({ to: 'settings', method: 'refresh', args: { id: Object.keys(connections)[0] } }); })));
   assert.deepEqual(oa.tokens, ['authorization_code', 'refresh_token']);
   await age(); await opt.click('.conn button:has-text("Check")'); await until(async () => /Working/.test(await opt.textContent('.conn small')), 'check'); assert.equal(oa.tokens.length, 3);
 });
@@ -219,9 +219,17 @@ await step('replies start from the address the message was sent to', async () =>
 await step('a warning appears when Gmail’s Send controls cannot be found', async () => {
   await page.evaluate(() => document.querySelector('.IZ').remove()); await until(async () => /cannot find Gmail/.test(await u.texts()), 'banner'); await page.screenshot({ path: path.join(shots, 'warning.png') });
 });
-await step('content scripts cannot read credentials', async () => {
-  const keys = await opt.evaluate(async () => (await chrome.storage.local.get('connections')).connections); assert.ok(Object.keys(keys).length);
-  const r = await page.evaluate(() => typeof chrome !== 'undefined' && chrome.storage); assert.ok(!r);
+await step('removing the chosen address does not hand the message to Gmail', async () => {
+  u = await gmailPage(); await until(async () => /team@own\.example/.test(await u.texts()), 'matched address');
+  await opt.bringToFront(); await opt.click('input[aria-label="Show team@own.example in Gmail"]'); await page.bringToFront(); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await until(async () => /Choose/.test(await u.texts()), 'must choose'); assert.ok(!(await page.isVisible('#nsend'))); await page.click('.ed'); await page.keyboard.press('Control+Enter'); assert.equal(await value('native'), 0);
+});
+await step('credentials are out of reach of the content script', async () => {
+  const held = await opt.evaluate(async () => Object.keys(await (await import(chrome.runtime.getURL('src/background/vault.js'))).readConnections()).length); assert.equal(held, 1);
+  const cdp = await ctx.newCDPSession(page), worlds = []; cdp.on('Runtime.executionContextCreated', (e) => worlds.push(e.context)); await cdp.send('Runtime.enable');
+  const mine = worlds.find((w) => w.origin.startsWith('chrome-extension://' + id) || w.name === 'Sendfromgmail'); assert.ok(mine, 'content script world');
+  const { result } = await cdp.send('Runtime.evaluate', { contextId: mine.id, awaitPromise: true, returnByValue: true, expression: "(async () => JSON.stringify([await chrome.storage.local.get(null).catch(() => 'denied'), (await indexedDB.databases()).map((d) => d.name)]))()" });
+  assert.doesNotMatch(String(result.value), /sendfromgmail|accessToken|secret/);
 });
 console.log(`${passed} passed`);
 await ctx.close(); server.close(); fs.rmSync(dir, { recursive: true, force: true });

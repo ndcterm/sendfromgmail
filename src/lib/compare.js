@@ -17,9 +17,12 @@ export function squash(s) { return s.normalize('NFC').replace(/[\s\u00ad\u200b-\
 
 const COUNTED = { b: 'b', strong: 'b', i: 'i', em: 'i', u: 'u', s: 's', strike: 's', li: 'li', h1: 'h', h2: 'h', h3: 'h' };
 
+const bare = (s) => s.toLowerCase().replace(/^(mailto:|https?:\/\/)/, '').replace(/\/$/, '');
+const plain = (href, shown) => /^(mailto:|https?:)/i.test(href) && shown !== '' && bare(href) === bare(shown);
+
 /** Text, links, image count and formatting counts of an HTML fragment. */
 export function fingerprint(html, { stopAtQuote = false } = {}) {
-  let text = '', images = 0, skip = '', quote = false;
+  let text = '', images = 0, skip = '', quote = false, anchor = null;
   const links = [], tags = {};
   for (const m of html.matchAll(/<!--[\s\S]*?-->|<(\/?)([a-z][\w-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>|([^<]+|<)/gi)) {
     const [all, close, rawTag, attrs, chunk] = m;
@@ -27,20 +30,28 @@ export function fingerprint(html, { stopAtQuote = false } = {}) {
     if (!rawTag) continue;
     const tag = rawTag.toLowerCase();
     if (skip) { if (close && tag === skip) skip = ''; continue; }
-    if (close) continue;
+    if (close) {
+      // Gmail links visible addresses and URLs by itself; those say nothing new.
+      if (tag === 'a' && anchor) { if (!plain(anchor.href, squash(decodeEntities(text.slice(anchor.at))))) links.push(anchor.href); anchor = null; }
+      continue;
+    }
     if (/^(style|script|head|title)$/.test(tag)) { skip = tag; continue; }
     if (/\bclass\s*=\s*["']?[^"'>]*\bgmail_quote/i.test(attrs)) { quote = true; if (stopAtQuote) break; }
     if (tag === 'img') images++;
-    if (tag === 'a') { const h = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs); if (h) links.push(decodeEntities(h[1] ?? h[2] ?? h[3]).replace(/\/$/, '')); }
+    if (tag === 'a') { const h = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs); if (h) anchor = { href: decodeEntities(h[1] ?? h[2] ?? h[3]).replace(/\/$/, ''), at: text.length }; }
     if (COUNTED[tag]) tags[COUNTED[tag]] = (tags[COUNTED[tag]] || 0) + 1;
   }
+  if (anchor) links.push(anchor.href);
   return { text: squash(decodeEntities(text)), links, images, tags, quote };
 }
 
 const emails = (list) => [...new Set(list.map((a) => (a.email ?? a).toLowerCase()))].sort().join(' ');
 
+const names = (list) => list.map(squash).sort().join('\n');
+
 /**
- * @param screen {to,cc,bcc,subject,html,attachments:number}
+ * @param screen {to,cc,bcc,subject,html,attachments:string[],collapsed}
+ *   collapsed: Gmail is hiding quoted text, which the draft has and the editor does not
  * @param draft  result of summarize()
  * @returns {stop: string[], ask: string[]} differences that stop a send, and ones the person may accept
  */
@@ -48,19 +59,17 @@ export function compare(screen, draft) {
   const stop = [], ask = [];
   for (const f of ['to', 'cc', 'bcc']) if (emails(screen[f]) !== emails(draft[f])) stop.push(f === 'to' ? 'recipients' : f === 'cc' ? 'Cc' : 'Bcc');
   if (squash(screen.subject) !== squash(draft.subject)) stop.push('subject');
-  if (screen.attachments !== draft.attachments.length) stop.push('attachments');
+  if (names(screen.attachments) !== names(draft.attachments)) stop.push('attachments');
   const a = fingerprint(screen.html);
   if (draft.html === null) {
     const t = squash(draft.text);
-    if (!t.startsWith(a.text)) stop.push('message text');
+    if (screen.collapsed ? !t.startsWith(a.text) : t !== a.text) stop.push('message text');
   } else {
-    // Gmail leaves collapsed quoted text out of the editor until it is expanded.
-    const b = fingerprint(draft.html, { stopAtQuote: !a.quote });
+    // Only a quote that Gmail is visibly hiding may be missing from the screen.
+    const b = fingerprint(draft.html, { stopAtQuote: screen.collapsed && !a.quote });
     if (a.text !== b.text) stop.push('message text');
     if (a.images !== b.images) stop.push('images');
-    // Gmail links visible addresses by itself, such as in "On ... wrote:".
-    const links = (f) => f.links.filter((l) => { const m = /^mailto:([^?]+)$/i.exec(l); return !(m && f.text.toLowerCase().includes(m[1].toLowerCase())); }).join('\n');
-    if (links(a) !== links(b)) stop.push('links');
+    if (a.links.join('\n') !== b.links.join('\n')) stop.push('links');
     if (['b', 'i', 'u', 's', 'li', 'h'].some((k) => (a.tags[k] || 0) !== (b.tags[k] || 0))) ask.push('formatting');
   }
   return { stop, ask };
@@ -68,5 +77,5 @@ export function compare(screen, draft) {
 
 /** Stable key for "has the compose window changed since it was checked?" */
 export function screenKey(screen) {
-  return JSON.stringify([emails(screen.to), emails(screen.cc), emails(screen.bcc), squash(screen.subject), screen.attachments, screen.html.replace(/\s(?:id|tabindex|style|aria-[\w-]+)="[^"]*"/g, '')]);
+  return JSON.stringify([emails(screen.to), emails(screen.cc), emails(screen.bcc), squash(screen.subject), names(screen.attachments), screen.collapsed, screen.html.replace(/\s(?:id|tabindex|style|aria-[\w-]+)="[^"]*"/g, '')]);
 }

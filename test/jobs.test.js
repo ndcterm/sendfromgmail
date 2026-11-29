@@ -42,9 +42,10 @@ test('worker killed while submitting: next press asks the server first', async (
   const s = setup({ locate: async () => ({ where: 'sent', emailId: 'e' }) }); s.data['msg-a:1'] = stuck;
   assert.deepEqual(await s.go(), { state: 'already' }); assert.ok(!s.log.includes('submit'));
 });
-test('imported but never submitted: the leftover is removed and the send proceeds', async () => {
+test('imported but never submitted: the leftover is removed, and only a second press sends', async () => {
   const s = setup({ locate: async () => ({ where: 'draft', emailId: 'old' }) }); s.data['msg-a:1'] = stuck;
-  assert.deepEqual(await s.go(), { state: 'sent' }); assert.ok(s.log.includes('destroy old'));
+  assert.equal((await s.go()).state, 'notsent'); assert.ok(s.log.includes('destroy old')); assert.ok(!s.log.includes('submit'));
+  assert.deepEqual(await s.go(), { state: 'sent' });
 });
 test('absence long afterwards is not treated as proof', async () => {
   const s = setup(); s.data['msg-a:1'] = { ...stuck, started: Date.now() - 3600000 };
@@ -72,4 +73,20 @@ test('credentials never go to an origin that was not approved', async () => {
   const c = new JmapClient({ sessionUrl: 'https://own.example/.well-known/jmap', origins: ['https://own.example'], auth: { type: 'basic', username: 'u', secret: 'p' } }, f);
   await assert.rejects(c.identities(), (e) => e.kind === 'origin' && e.origin === 'https://evil.example');
   assert.deepEqual(seen, ['https://own.example/.well-known/jmap']);
+});
+
+test('a request with a body never follows a redirect, and a proxy timeout is not a refusal', async () => {
+  const base = 'https://own.example', inits = []; let status = 200;
+  const f = async (u, i = {}) => { inits.push(i); const body = u.endsWith('/jmap') ? { apiUrl: base + '/api', uploadUrl: base + '/u/{accountId}', accounts: {}, capabilities: { 'urn:ietf:params:jmap:submission': {} } } : { methodResponses: [['Email/get', { state: 's' }, '0']] };
+    if (String(i.body).includes('EmailSubmission/set')) status = 408;
+    return { ok: status === 200, status, url: u, json: async () => body }; };
+  const c = new JmapClient({ sessionUrl: base + '/jmap', origins: [base], auth: { type: 'basic', username: 'u', secret: 'p' } }, f);
+  await assert.rejects(c.importAndSubmit({ accountId: 'a', blobId: 'b', recipients: [] }), (e) => e.kind === 'unknown');
+  assert.ok(inits.filter((i) => i.method === 'POST').every((i) => i.redirect === 'error'));
+});
+test('an import is reported even when the submission call fails outright', async () => {
+  const base = 'https://own.example';
+  const f = async (u, i = {}) => ({ ok: true, status: 200, url: u, json: async () => u.endsWith('/jmap') ? { apiUrl: base + '/api', uploadUrl: base + '/u', accounts: {}, capabilities: { 'urn:ietf:params:jmap:submission': {} } }
+    : String(i.body).includes('EmailSubmission') ? { methodResponses: [['Email/import', { created: { m: { id: 'e5' } } }, 'i'], ['error', { type: 'forbidden' }, 's']] } : { methodResponses: [['Email/get', { state: 's' }, '0']] } });
+  await assert.rejects(new JmapClient({ sessionUrl: base + '/jmap', origins: [base], auth: {} }, f, async () => 't').importAndSubmit({ accountId: 'a', recipients: [] }), (e) => e.kind === 'refused' && e.emailId === 'e5');
 });

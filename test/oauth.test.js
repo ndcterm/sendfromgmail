@@ -9,7 +9,11 @@ const meta = { issuer: 'https://id.example/realms/r', authorization_endpoint: 'h
 test('finds the issuer a server names, and only follows metadata on that server', async () => {
   const s = 'https://mail.example/.well-known/jmap';
   const named = () => res({}, { status: 401, url: s, headers: { 'www-authenticate': 'Bearer resource_metadata="https://evil.example/m"' } });
-  assert.equal(await oauth.findIssuer(s, net({ [s]: named, 'https://evil.example/m': { authorization_servers: ['https://evil.example'] }, 'https://mail.example/.well-known/oauth-protected-resource': { authorization_servers: ['https://id.example/realms/r'] } })), 'https://id.example/realms/r');
+  assert.equal(await oauth.findIssuer(s, net({ [s]: named, 'https://evil.example/m': { resource: 'https://evil.example', authorization_servers: ['https://evil.example'] }, 'https://mail.example/.well-known/oauth-protected-resource': { resource: 'https://mail.example', authorization_servers: ['https://id.example/realms/r'] } })), 'https://id.example/realms/r');
+  const prm = 'https://mail.example/.well-known/oauth-protected-resource';
+  const broken = () => res({}, { status: 401, url: s, headers: { 'www-authenticate': 'Bearer resource_metadata="/relative"' } });
+  assert.equal(await oauth.findIssuer(s, net({ [s]: broken, [prm]: { resource: 'https://mail.example', authorization_servers: ['https://id.example'] } })), 'https://id.example');
+  assert.equal(await oauth.findIssuer(s, net({ [s]: {}, [prm]: { resource: 'https://other.example', authorization_servers: ['https://id.example'] } })), null);
   assert.equal(await oauth.findIssuer(s, net({ [s]: {} })), null);
   await assert.rejects(oauth.findIssuer(s, net({})), /No JMAP/);
   await assert.rejects(oauth.findIssuer(s, net({ [s]: () => res({}, { url: 'https://other.example/x' }) })), (e) => e.kind === 'origin');
@@ -19,6 +23,13 @@ test('metadata: path issuers, exact issuer, https and PKCE are required', async 
   assert.equal((await oauth.metadata(meta.issuer, net({ [at]: meta }))).token_endpoint, meta.token_endpoint);
   for (const bad of [{ issuer: 'https://evil.example' }, { token_endpoint: 'http://id.example/token' }, { code_challenge_methods_supported: ['plain'] }]) await assert.rejects(oauth.metadata(meta.issuer, net({ [at]: { ...meta, ...bad } })));
   assert.deepEqual(oauth.origins({ ...meta, revocation_endpoint: 'https://x.example/r' }), ['https://id.example', 'https://x.example']);
+});
+test('provider mix-up: sign-in page origin is approved, and return addresses are per provider', async () => {
+  assert.ok(oauth.origins({ ...meta, authorization_endpoint: 'https://honest.example/a' }).includes('https://honest.example'));
+  assert.notEqual(await oauth.returnUri('https://a.example'), await oauth.returnUri('https://b.example'));
+  const dyn = await oauth.begin(meta, 'c', { registered: true });
+  assert.equal(new URL(dyn.url).searchParams.get('redirect_uri'), await oauth.returnUri(meta.issuer));
+  await assert.rejects(oauth.begin(meta, 'c'), /does not name itself/);
 });
 test('return: state, issuer, age and errors', async () => {
   const { pending, url } = await oauth.begin({ ...meta, authorization_response_iss_parameter_supported: true }, 'c');

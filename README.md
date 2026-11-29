@@ -65,7 +65,9 @@ filled without the Gmail API. Sendfromgmail can instead send a copy to
 ## Privacy and security
 
 Sign-in details are stored in the browser profile, unencrypted like other
-extension data, and go only to origins you approve. Use a revocable app password.
+extension data, and go only to origins you approve. Signing in usually grants full
+mail access, because most providers have no send-only choice. If you use a password,
+make it a revocable app password.
 No analytics or other network requests. See [DESIGN.md](DESIGN.md).
 
 ## What has been tested

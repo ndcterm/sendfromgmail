@@ -33,9 +33,15 @@ export function replyTarget(root) {
 
 export function accountEmail() {
   const label = document.querySelector('a[href*="accounts.google.com/SignOutOptions"]')?.getAttribute('aria-label') || '';
-  return (/[^\s()<>]+@[^\s()<>]+/.exec(label) || /[^\s]+@[^\s]+(?= - )/.exec(document.title) || [''])[0];
+  const fromLabel = /[^\s()<>]+@[^\s()<>]+/.exec(label)?.[0];
+  // A subject can hold anyone's address, so only the place Gmail puts the account is read.
+  return fromLabel || /(?:^|.* - )([^\s@]+@[^\s@]+) - (?:(?! - ).)*$/.exec(document.title)?.[1] || '';
 }
 export function fromEmail(root) { return root.querySelector('input[name="from"]')?.value || accountEmail(); }
+
+/** True while Gmail hides quoted text behind its trim control. */
+export function quoteCollapsed(root) { return [...root.querySelectorAll('.ajR')].some((e) => e.getClientRects().length > 0); }
+export function subject(root) { return root.querySelector('input[name="subjectbox"]')?.value ?? ''; }
 
 class ReadError extends Error {}
 
@@ -51,6 +57,12 @@ function recipients(root, field) {
   });
 }
 
+function attachmentName(chip) {
+  const name = chip.querySelector('.vI')?.textContent;
+  if (!name) throw new ReadError('Sendfromgmail could not read an attachment’s name.');
+  return name;
+}
+
 /** What the person sees in the compose window. Throws if any of it cannot be read. */
 export function readScreen(root) {
   const ed = editor(root);
@@ -60,7 +72,7 @@ export function readScreen(root) {
   const [to, cc, bcc] = ['to', 'cc', 'bcc'].map((f) => recipients(root, f));
   if (to === null && cc === null && bcc === null) throw new ReadError('Sendfromgmail could not read the recipients. Click them to expand, then send again.');
   if (!(to?.length || cc?.length || bcc?.length)) throw new ReadError('Add at least one recipient.');
-  return { to: to || [], cc: cc || [], bcc: bcc || [], subject: subject.value, html: ed.innerHTML, attachments: root.querySelectorAll('.dL').length };
+  return { to: to || [], cc: cc || [], bcc: bcc || [], subject: subject.value, html: ed.innerHTML, attachments: [...root.querySelectorAll('.dL')].map(attachmentName), collapsed: quoteCollapsed(root) };
 }
 export const isReadError = (e) => e instanceof ReadError;
 
@@ -92,14 +104,15 @@ function sourceUrl(id) {
   return `${location.origin}${base}?view=att&permmsgid=${encodeURIComponent(id)}&attid=0&disp=comp&safe=1&zw`;
 }
 
-/** Downloads a message as MIME bytes, or null when Gmail has not saved it yet. */
-export async function download(id) {
-  let res;
-  try { res = await fetch(sourceUrl(id), { credentials: 'include', cache: 'no-store' }); } catch { return null; }
+/** Downloads a message as MIME bytes, or null when Gmail does not have it. Throws when Gmail cannot be asked. */
+async function fetchMessage(id) {
+  const res = await fetch(sourceUrl(id), { credentials: 'include', cache: 'no-store' });
+  if (res.status >= 500) throw new Error('Gmail is not answering.');
   if (!res.ok || /text\/html/i.test(res.headers.get('content-type') || '')) return null;
   const bytes = new Uint8Array(await res.arrayBuffer());
   return bytes.length > 40 ? bytes : null;
 }
+export const download = (id) => fetchMessage(id).catch(() => null);
 
 /** Reads only the header block of a message. */
 export async function downloadHead(id, limit = 131072) {
@@ -114,12 +127,21 @@ export async function downloadHead(id, limit = 131072) {
   return out;
 }
 
+/**
+ * Gmail answers for a missing message with a redirect that fails like a lost
+ * connection, so that failure counts only while Gmail itself can be reached.
+ */
+async function gone(id) {
+  try { return !(await fetchMessage(id)); } catch { /* missing, or offline */ }
+  try { await fetch(`${location.origin}/favicon.ico`, { cache: 'no-store', redirect: 'manual' }); return true; } catch { return false; }
+}
+
 /** Discards the Gmail draft after a send. Returns true only when Gmail no longer has it. */
 export async function discard(root) {
   const id = draftId(root), btn = root.querySelector('.oh[role="button"]');
   if (!btn) return false;
   for (const t of ['mouseover', 'mousedown', 'mouseup', 'click']) btn.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window, button: 0 }));
   // A save that was already under way can bring the draft back, so check the server.
-  for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 1500)); if (!(await download(id))) return true; }
+  for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 1500)); if (await gone(id)) return true; }
   return false;
 }

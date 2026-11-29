@@ -59,6 +59,7 @@ function icon(d, cls) {
   const p = document.createElementNS(SVG, 'path'); p.setAttribute('d', d); s.append(p); return s;
 }
 const isDark = () => {
+  if (!document.body) return false;
   const m = /rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?/.exec(getComputedStyle(document.body).backgroundColor);
   return m && m[4] !== '0' ? (+m[1] + +m[2] + +m[3]) / 3 < 110 : false;
 };
@@ -91,14 +92,14 @@ export class Chip {
     this.unit = h('div', { class: 'unit', role: 'group' }, this.sendBtn, this.whoBtn);
     body.append(this.unit);
   }
-  render({ ready, address, label, gmailAddress, busy }) {
-    const key = JSON.stringify([ready, address?.email, label, gmailAddress, busy]);
+  render({ ready, needsPick, address, label, gmailAddress, busy }) {
+    const key = JSON.stringify([ready, needsPick, address?.email, label, gmailAddress, busy]);
     if (key === this.key) return; this.key = key;
-    const on = Boolean(address) || !ready;
+    const on = Boolean(address) || !ready || needsPick;
     this.unit.className = `unit ${on ? 'on' : 'off'}`;
     this.sendBtn.hidden = !on; this.sendBtn.style.display = on ? '' : 'none';
-    this.sendBtn.disabled = busy || !ready; this.whoBtn.disabled = busy || !ready;
-    this.label.textContent = !ready ? 'Checking' : address ? label : 'From';
+    this.sendBtn.disabled = busy || !ready || Boolean(needsPick); this.whoBtn.disabled = busy || !ready;
+    this.label.textContent = !ready ? 'Checking' : needsPick ? 'Choose' : address ? label : 'From';
     this.whoBtn.title = address ? `Sending from ${address.email}` : `Sending from ${gmailAddress}`;
     this.whoBtn.setAttribute('aria-label', `${this.whoBtn.title}. Change address`);
     this.sendBtn.setAttribute('aria-label', address ? `Send from ${address.email}` : 'Send');
@@ -114,7 +115,7 @@ export const Menu = {
     const pop = h('div', { class: 'pop menu', role: 'menu', 'aria-label': 'Send from' },
       ...addresses.map((a) => item(a.id, a.email, a.name)), item('', gmailAddress || 'Gmail', 'Sent by Gmail'),
       h('hr'), h('button', { type: 'button', role: 'menuitem', onclick: () => { close(); onSettings(); } }, h('span'), h('span', {}, 'Manage addresses')));
-    body.append(pop); document.body.append(host); place(pop, anchor);
+    body.append(pop); (document.body || document.documentElement).append(host); place(pop, anchor);
     const items = [...pop.querySelectorAll('button')];
     (items.find((b) => b.getAttribute('aria-checked') === 'true') || items[0]).focus();
     const outside = (e) => { if (!e.composedPath().includes(host)) close(); };
@@ -133,7 +134,7 @@ export class Panel {
   #show(anchor, build, cls = '') {
     if (!this.host) {
       const { host, body } = shadowHost(); contain(host); this.host = host;
-      this.pop = h('div', { class: 'pop panel', role: 'status' }); body.append(this.pop); document.body.append(host);
+      this.pop = h('div', { class: 'pop panel', role: 'status' }); body.append(this.pop); (document.body || document.documentElement).append(host);
       this.onResize = () => this.anchor?.isConnected && place(this.pop, this.anchor); window.addEventListener('resize', this.onResize);
     }
     this.anchor = anchor; this.pop.className = `pop panel ${cls}`; this.pop.setAttribute('role', cls === 'bad' ? 'alert' : 'status');
@@ -155,7 +156,7 @@ export class Panel {
 }
 
 export function toast(text) {
-  const { host, body } = shadowHost(); body.append(h('div', { class: 'note', role: 'status' }, text)); document.body.append(host);
+  const { host, body } = shadowHost(); body.append(h('div', { class: 'note', role: 'status' }, text)); (document.body || document.documentElement).append(host);
   setTimeout(() => host.remove(), 7000);
 }
 
@@ -165,5 +166,5 @@ export function banner(text) {
   if (warn || dismissed === text) return;
   const { host, body } = shadowHost(); warn = host;
   body.append(h('div', { class: 'note warn', role: 'alert' }, text, h('button', { type: 'button', onclick: () => { dismissed = text; host.remove(); warn = null; } }, 'Dismiss')));
-  document.body.append(host);
+  (document.body || document.documentElement).append(host);
 }

@@ -48,7 +48,7 @@ function refusal(err) {
 export class JmapClient {
   /**
    * @param connection {sessionUrl, origins: string[], auth: {type, username, secret}}
-   * @param token for OAuth: async (force) => access token, renewing it when needed
+   * @param token for OAuth: async (refusedToken) => access token, renewing it when needed
    */
   constructor(connection, fetchFn = (...a) => fetch(...a), token = null) { this.c = connection; this.fetch = fetchFn; this.token = token; this.s = null; }
 
@@ -59,28 +59,30 @@ export class JmapClient {
     return u.href;
   }
 
-  async #http(url, init = {}, { timeout = 60000, uncertain = false, renewed = false } = {}) {
+  async #http(url, init = {}, { timeout = 60000, uncertain = false, refused = null } = {}) {
     const target = this.#allowed(url);
-    const authorization = this.token ? `Bearer ${await this.token(renewed)}` : authHeader(this.c.auth);
+    const token = this.token ? await this.token(refused) : null;
+    const authorization = token ? `Bearer ${token}` : authHeader(this.c.auth);
     let res;
     try {
       res = await this.fetch(target, {
-        ...init, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
+        // Only the session address may redirect. A request with a body must never be passed on.
+        redirect: init.method === 'POST' ? 'error' : 'follow', ...init, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
         headers: { Accept: 'application/json', ...init.headers, Authorization: authorization },
         signal: AbortSignal.timeout(timeout),
       });
     } catch (e) {
-      throw new JmapError(uncertain ? 'unknown' : 'network', e.name === 'TimeoutError' ? 'The mail server took too long to answer.' : 'The mail server could not be reached.');
+      throw new JmapError(uncertain ? 'unknown' : 'network', e.name === 'TimeoutError' ? 'The mail server took too long to answer.' : `${new URL(target).host} could not be reached. If it redirects elsewhere, enter that address instead.`);
     }
     if (res.url && new URL(res.url).origin !== new URL(target).origin) {
       const u = new URL(res.url);
       throw new JmapError('origin', `The server redirected to ${u.origin}`, { origin: u.origin, url: u.href });
     }
     // 401 means the request was not carried out, so it is safe to renew and repeat it once.
-    if (res.status === 401 && this.token && !renewed) return this.#http(url, init, { timeout, uncertain, renewed: true });
+    if (res.status === 401 && token && !refused) return this.#http(url, init, { timeout, uncertain, refused: token });
     if (res.status === 401 || res.status === 403) throw new JmapError('auth', 'The server did not accept the sign-in details.');
     if (res.status === 413) throw new JmapError('refused', 'The message is larger than the server allows.');
-    if (!res.ok) throw new JmapError(uncertain && res.status >= 500 ? 'unknown' : 'network', `The mail server answered with error ${res.status}.`);
+    if (!res.ok) throw new JmapError(uncertain && (res.status === 408 || res.status >= 500) ? 'unknown' : 'network', `The mail server answered with error ${res.status}.`);
     try { return await res.json(); } catch {
       throw new JmapError(uncertain ? 'unknown' : 'unsupported', 'The server did not give a JMAP answer. Check the address.');
     }
@@ -98,12 +100,13 @@ export class JmapClient {
     return this.s;
   }
 
-  async call(methodCalls, opts) {
+  async call(methodCalls, opts = {}) {
     const s = await this.session();
     const out = await this.#http(s.apiUrl, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ using: [CORE, MAIL, SUBMISSION], methodCalls }),
     }, opts);
+    if (opts.onAnswer) opts.onAnswer(out.methodResponses || []);
     return methodCalls.map(([, , id]) => {
       const r = out.methodResponses?.find((x) => x[2] === id);
       if (!r) throw new JmapError(opts?.uncertain ? 'unknown' : 'network', 'The mail server gave an incomplete answer.');
@@ -167,6 +170,8 @@ export class JmapClient {
   async importAndSubmit({ accountId, blobId, identityId, mailFrom, recipients, drafts, sent }) {
     const [{ state }] = await this.call([['Email/get', { accountId, ids: [], properties: ['id'] }, '0']]);
     if (!state) throw new JmapError('unsupported', 'The server does not report mail state, which Sendfromgmail needs to avoid sending twice.');
+    let imported = null;
+    const onAnswer = (list) => { imported = list.find((x) => x[0] === 'Email/import' && x[2] === 'i')?.[1].created?.m?.id ?? null; };
     const answer = await this.call([
       ['Email/import', { accountId, ifInState: state, emails: { m: { blobId, mailboxIds: { [drafts]: true }, keywords: { $draft: true, $seen: true } } } }, 'i'],
       ['EmailSubmission/set', {
@@ -174,7 +179,7 @@ export class JmapClient {
         create: { s: { identityId, emailId: '#m', envelope: { mailFrom: { email: mailFrom, parameters: null }, rcptTo: recipients.map((email) => ({ email, parameters: null })) } } },
         onSuccessUpdateEmail: { '#s': { [`mailboxIds/${drafts}`]: null, [`mailboxIds/${sent}`]: true, 'keywords/$draft': null } },
       }, 's'],
-    ], { uncertain: true, timeout: 120000 });
+    ], { uncertain: true, timeout: 120000, onAnswer }).catch((e) => { throw Object.assign(e, { emailId: imported }); });
     const [i, s] = answer;
     const emailId = i.created?.m?.id ?? null;
     if (s.created?.s) return { emailId };

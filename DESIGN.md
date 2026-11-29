@@ -42,16 +42,20 @@ mobile apps, scheduled send, confidential mode, contact sync.
    its metadata exactly, and PKCE (S256) is required.
 3. Each install registers itself (RFC 7591), or uses a client ID from an
    administrator. There is no shared secret.
-4. The return address is `http://127.0.0.1/sendfromgmail`, the form for native
+4. The return address starts `http://127.0.0.1/sendfromgmail`, the form for native
    apps (RFC 8252). Some servers refuse extension addresses. A session redirect
    rule sends it to the extension's own page before any connection is made, where
    the browser applies the rule; otherwise the address is read from the sign-in
-   tab. `state` and `iss` are checked, and PKCE makes a leaked code useless.
+   tab, and a program listening on port 80 could see it. `state` and `iss` are
+   checked, and PKCE makes a leaked code useless. Automatic registrations use a
+   return address tied to the provider; a manual client ID needs a provider that
+   names itself in its answers (RFC 9207).
 5. Tokens are renewed one at a time, and revoked when a connection is removed.
 
 ## Headers
 
-Replaced: `From`, `Date`, `Message-ID`, `Reply-To`.
+Replaced: `From`, `Date`, `Message-ID`. `Reply-To` is replaced by the address's own,
+or removed.
 Removed: `Bcc` (kept in the envelope), `Sender`, read-receipt requests, and
 `X-Gm-*`, `X-Google-*`, `Received`, `Return-Path`, `DKIM-*`, `ARC-*`,
 `Authentication-Results`, `Resent-*`. Everything else, including
@@ -62,8 +66,8 @@ Removed: `Bcc` (kept in the envelope), `Sender`, read-receipt requests, and
 Each send is a job in extension storage, written before each network step:
 `prepared → submitting → sent`. A clear server refusal becomes
 `rejected`. After a lost response Sendfromgmail looks for the message's `Message-ID`
-in Sent and Drafts, and for a submission of it. It retries only when
-the server says it was not submitted. Otherwise the person decides.
+in Sent and Drafts, and for a submission of it. It says what it found, and nothing new is submitted until the
+person presses Send again.
 
 Browsers can silently repeat a POST when a reused connection drops. Import and
 submission therefore travel in one request: the import carries `ifInState`, and
@@ -81,9 +85,9 @@ that runs at the same instant as the original depends on the server's locking.
 | Background worker | Credentials and the message during a send |
 | JMAP server | The message, like any mail server |
 
-Storage is restricted to trusted extension contexts where the browser supports
-it. Credentials go only to origins the person approved. A redirect to, or a
-session that names, another origin needs a separate approval. HTTPS is required
+Credentials are kept in the extension's own IndexedDB, which content scripts
+cannot open in any browser. They go only to origins the person approved. A session that names another
+origin needs a separate approval. Requests with a body never follow redirects. HTTPS is required
 except on localhost. No analytics; no other network requests.
 
 ## Gmail coupling

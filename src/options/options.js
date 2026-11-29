@@ -23,14 +23,14 @@ async function render() {
     const status = el('small', { role: 'status', textContent: c.type === 'oauth' ? `Signed in${c.username ? ` as ${c.username}` : ''}` : c.type === 'bearer' ? 'Access token' : c.username });
     const check = el('button', { type: 'button', className: 'plain', textContent: 'Check', onclick: async () => {
       check.disabled = true; status.textContent = 'Checking';
-      try { const { count } = await ask('refresh', { id: c.id }); await render(); $('#connections small').textContent = `Working. ${count} ${count === 1 ? 'address' : 'addresses'} found.`; }
+      try { const { count } = await ask('refresh', { id: c.id }); await render(); $(`#connections [data-id="${c.id}"] small`).textContent = `Working. ${count} ${count === 1 ? 'address' : 'addresses'} found.`; }
       catch (e) { status.textContent = e.message; check.disabled = false; }
     } });
     const remove = el('button', { type: 'button', className: 'plain', textContent: 'Remove', onclick: async () => {
       if (!confirm(`Remove ${new URL(c.sessionUrl).host} and its addresses from Sendfromgmail?`)) return;
       await ask('remove', { id: c.id }); await render();
     } });
-    return el('div', { className: 'conn' }, el('div', {}, el('b', { textContent: new URL(c.sessionUrl).host }), status), el('div', {}, check, remove));
+    return el('div', { className: 'conn', 'data-id': c.id }, el('div', {}, el('b', { textContent: new URL(c.sessionUrl).host }), status), el('div', {}, check, remove));
   }));
   $('#addresses').replaceChildren(...addresses.map((a) => {
     if (a.email.startsWith('*@')) {
@@ -70,11 +70,12 @@ async function guarded(work, retry) {
     if (e.kind === 'origin' && e.origin) {
       approve.hidden = false;
       $('p', approve).textContent = `${e.message}. Allow Sendfromgmail to use ${new URL(e.origin).host} as well?`;
-      $('button', approve).onclick = () => request([e.origin]).then((ok) => {
+      const also = form.dataset.at === 'choose' ? ['http://127.0.0.1'] : []; // sign-in gives this back each time
+      $('button', approve).onclick = () => request([e.origin, ...also]).then((ok) => {
         if (!ok) return showError('Access was not allowed.');
         flow.origins.push(e.origin);
         // A redirect moves the server address; other origins are only added.
-        if (e.message.startsWith('The server redirected') && e.url) flow.server = e.url;
+        if (e.message.startsWith('The server redirected') && e.url) flow.server = flow.sessionUrl = e.url;
         return guarded(retry || work, retry);
       });
     } else {
@@ -118,12 +119,12 @@ function signIn() {
   return request([...origins, 'http://127.0.0.1']).then((ok) => {
     if (!ok) return showError('Sign-in needs this access. You can use an app password instead.');
     flow.origins = [...new Set(origins)];
-    const work = async () => {
-      const { id } = await ask('signIn', { sessionUrl: flow.sessionUrl, issuer: flow.issuer, origins: flow.origins, clientId: f.clientId.value });
-      flow.waiting = id; step('waiting'); watch(id);
-    };
-    return guarded(work, work);
+    return guarded(signInWork, signInWork);
   }, (e) => showError(e.message));
+}
+async function signInWork() {
+  const { id } = await ask('signIn', { sessionUrl: flow.sessionUrl, issuer: flow.issuer, origins: flow.origins, clientId: f.clientId.value });
+  flow.waiting = id; step('waiting'); watch(id);
 }
 async function watch(id) {
   while (flow.waiting === id) {
@@ -131,8 +132,9 @@ async function watch(id) {
     if (r) {
       flow.waiting = null;
       if (r.ok) return done();
-      step('choose'); showError(r.message);
-      return;
+      step('choose');
+      // Rebuild the error, so a second server address gets its own approval.
+      return guarded(async () => { throw Object.assign(new Error(r.message), r); }, signInWork);
     }
     await new Promise((x) => setTimeout(x, 600));
   }
