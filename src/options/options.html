@@ -12,22 +12,32 @@
   <h2 id="h-server">Mail server</h2>
   <div id="connections"></div>
   <form id="connect" autocomplete="off" hidden>
-    <p class="lead">Sendfromgmail sends through a JMAP server, such as Stalwart, Cyrus or Fastmail. Plain SMTP servers do not work in a browser.</p>
-    <div class="seg" role="radiogroup" aria-label="Server type">
-      <label><input type="radio" name="kind" value="server" checked><span>My server</span></label>
-      <label><input type="radio" name="kind" value="fastmail"><span>Fastmail</span></label>
+    <div data-step="find">
+      <p class="lead">Sendfromgmail sends through a JMAP mail server, such as Stalwart, Cyrus or Fastmail. Plain SMTP servers do not work in a browser.</p>
+      <label class="field"><span>Email address or mail server</span><input name="server" placeholder="you@example.com" autocapitalize="off" spellcheck="false"></label>
+      <div class="actions"><button class="main" name="go">Continue</button><button type="button" class="plain" id="fastmail">I use Fastmail</button><button type="button" class="plain" data-cancel hidden>Cancel</button></div>
     </div>
-    <label class="field" data-for="server"><span>Server or email address</span><input name="server" placeholder="mail.example.com" autocapitalize="off" spellcheck="false"></label>
-    <div class="seg" role="radiogroup" aria-label="Sign-in method" data-for="server">
-      <label><input type="radio" name="auth" value="basic" checked><span>App password</span></label>
-      <label><input type="radio" name="auth" value="bearer"><span>Access token</span></label>
+    <div data-step="choose" hidden>
+      <p class="lead">Sign in with your mail provider. Sendfromgmail never sees your password. The provider may describe this as full access to mail, because most have no send-only choice.</p>
+      <details><summary>Advanced</summary><label class="field"><span>Client ID</span><input name="clientId" autocapitalize="off" spellcheck="false" autocomplete="off"></label><p class="hint">Only if your administrator gave you one. Its return address is <code>http://127.0.0.1/sendfromgmail</code>.</p></details>
+      <div class="actions"><button class="main" name="signin"></button><button type="button" class="plain" id="use-password">Use an app password</button><button type="button" class="plain" data-back>Back</button></div>
     </div>
-    <label class="field" data-for="basic"><span>Username</span><input name="username" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
-    <label class="field"><span id="secret-label">App password</span><input name="secret" type="password" autocomplete="new-password"></label>
-    <p class="hint" id="secret-hint"></p>
+    <div data-step="waiting" hidden>
+      <p class="lead" role="status">Finish signing in in the tab that opened.</p>
+      <div class="actions"><button type="button" class="plain" id="stop">Cancel sign-in</button></div>
+    </div>
+    <div data-step="password" hidden>
+      <div class="seg" role="radiogroup" aria-label="Sign-in method">
+        <label><input type="radio" name="auth" value="basic" checked><span>App password</span></label>
+        <label><input type="radio" name="auth" value="bearer"><span>Access token</span></label>
+      </div>
+      <label class="field" id="f-user"><span>Username</span><input name="username" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
+      <label class="field"><span id="secret-label">App password</span><input name="secret" type="password" autocomplete="new-password"></label>
+      <p class="hint" id="secret-hint"></p>
+      <div class="actions"><button class="main" name="connect">Connect</button><button type="button" class="plain" data-back>Back</button></div>
+    </div>
     <div id="approve" class="notice" hidden><p></p><button type="button" class="main">Allow and continue</button></div>
     <p class="error" role="alert" hidden></p>
-    <div class="actions"><button class="main" id="go">Connect</button><button type="button" class="plain" id="cancel" hidden>Cancel</button></div>
   </form>
   <button type="button" class="plain" id="add" hidden>Add another server</button>
 </section>

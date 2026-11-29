@@ -45,7 +45,7 @@ async function send(store, { draftId, bytes, identity, copyTo, client, clientFor
       await save({ state: 'sent' });
       return { state: 'sent' };
     } catch (e) {
-      if (['refused', 'auth', 'config', 'origin', 'unsupported', 'network'].includes(e.kind)) {
+      if (['refused', 'auth', 'expired', 'config', 'origin', 'unsupported', 'network'].includes(e.kind)) {
         await save({ state: 'rejected' });
         if (e.emailId) await client.destroy(accountId, e.emailId).catch(() => {});
         throw e;

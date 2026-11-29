@@ -17,10 +17,10 @@ let adding = false;
 async function render() {
   const { connections, addresses, settings } = await ask('all');
   const none = !connections.length;
-  form.hidden = !(none || adding); $('#add').hidden = none || adding; $('#cancel').hidden = none;
+  form.hidden = !(none || adding); $('#add').hidden = none || adding; $('[data-cancel]').hidden = none;
   $('#s-addresses').hidden = none; $('#s-sending').hidden = none;
   $('#connections').replaceChildren(...connections.map((c) => {
-    const status = el('small', { role: 'status', textContent: c.type === 'bearer' ? 'Access token' : c.username });
+    const status = el('small', { role: 'status', textContent: c.type === 'oauth' ? `Signed in${c.username ? ` as ${c.username}` : ''}` : c.type === 'bearer' ? 'Access token' : c.username });
     const check = el('button', { type: 'button', className: 'plain', textContent: 'Check', onclick: async () => {
       check.disabled = true; status.textContent = 'Checking';
       try { const { count } = await ask('refresh', { id: c.id }); await render(); $('#connections small').textContent = `Working. ${count} ${count === 1 ? 'address' : 'addresses'} found.`; }
@@ -50,54 +50,112 @@ async function render() {
   $('#match').checked = settings.matchReplies; $('#copy').checked = settings.copyToGmail; $('#filter').hidden = !settings.copyToGmail;
 }
 
-function shape() {
-  const fastmail = f.kind.value === 'fastmail', bearer = fastmail || f.auth.value === 'bearer';
-  for (const e of form.querySelectorAll('[data-for=server]')) e.hidden = fastmail;
-  $('[data-for=basic]', form).hidden = bearer;
-  $('#secret-label').textContent = fastmail ? 'API token' : bearer ? 'Access token' : 'App password';
-  $('#secret-hint').textContent = fastmail ? 'In Fastmail settings, create an API token that allows email and email submission.' : bearer ? '' : 'Use an app password that you can revoke, not your main password.';
+// --- connecting --------------------------------------------------------------
+const steps = form.querySelectorAll('[data-step]');
+let flow = {}; // { server, sessionUrl, issuer, origins, waiting }
+function step(name) {
+  for (const s of steps) s.hidden = s.dataset.step !== name;
+  form.dataset.at = name; approve.hidden = true; showError('');
+  form.querySelector(`[data-step="${name}"] input:not([type=radio]):not([name=clientId])`)?.focus();
 }
-form.addEventListener('change', (e) => { if (e.target.type === 'radio') shape(); });
-
-let origins = [];
 function showError(text) { errorEl.textContent = text; errorEl.hidden = !text; }
+const pattern = (origin) => origin.replace(/:\d+$/, '') + '/*';
+// Must run directly from a click, before anything is awaited.
+const request = (origins) => api.permissions.request({ origins: [...new Set(origins.map(pattern))] });
 
-async function attempt(sessionUrl) {
-  const bearer = f.kind.value === 'fastmail' || f.auth.value === 'bearer';
-  $('#go').disabled = true; $('#go').textContent = 'Connecting';
-  try {
-    await ask('connect', { sessionUrl, origins, auth: { type: bearer ? 'bearer' : 'basic', username: f.username.value.trim(), secret: f.secret.value } });
-    form.reset(); shape(); adding = false; origins = []; await render();
-  } catch (e) {
-    if (e.kind === 'origin') {
-      // Discovery moved to another address. Use it only after the person agrees.
+function busy(on) { for (const b of form.querySelectorAll('button')) b.disabled = on; }
+async function guarded(work, retry) {
+  busy(true); showError(''); approve.hidden = true;
+  try { await work(); } catch (e) {
+    if (e.kind === 'origin' && e.origin) {
       approve.hidden = false;
-      $('p', approve).textContent = `The server uses ${e.origin}. Allow Sendfromgmail to send your sign-in details there too?`;
-      $('button', approve).onclick = async () => {
-        if (!(await api.permissions.request({ origins: [e.origin.replace(/:\d+$/, '') + '/*'] }))) return showError('Access was not allowed.');
-        approve.hidden = true; origins.push(e.origin);
-        const moved = new URL(e.url).pathname.includes('/jmap/session') || new URL(e.url).pathname.endsWith('/.well-known/jmap');
-        await attempt(moved && e.message.startsWith('The server redirected') ? e.url : sessionUrl);
-      };
-    } else showError(e.message);
-  } finally { $('#go').disabled = false; $('#go').textContent = 'Connect'; }
+      $('p', approve).textContent = `${e.message}. Allow Sendfromgmail to use ${new URL(e.origin).host} as well?`;
+      $('button', approve).onclick = () => request([e.origin]).then((ok) => {
+        if (!ok) return showError('Access was not allowed.');
+        flow.origins.push(e.origin);
+        // A redirect moves the server address; other origins are only added.
+        if (e.message.startsWith('The server redirected') && e.url) flow.server = e.url;
+        return guarded(retry || work, retry);
+      });
+    } else {
+      showError(e.message);
+      if (e.kind === 'client') $('#connect details').open = true;
+    }
+  } finally { busy(false); }
 }
+
+async function discover() {
+  const d = await ask('discover', { server: flow.server, origins: flow.origins });
+  Object.assign(flow, d);
+  if (!d.issuer) return toPassword();
+  f.signin.textContent = `Sign in at ${new URL(d.issuerOrigin).host}`;
+  step('choose');
+}
+function toPassword() {
+  step('password');
+  if (!f.username.value && flow.email) f.username.value = flow.email;
+  shape();
+}
+function shape() {
+  const bearer = f.auth.value === 'bearer';
+  $('#f-user').hidden = bearer;
+  $('#secret-label').textContent = bearer ? 'Access token' : 'App password';
+  $('#secret-hint').textContent = bearer ? 'Create a token that allows email and email submission.' : 'Use an app password that you can revoke, not your main password.';
+}
+form.addEventListener('change', (e) => { if (e.target.name === 'auth') shape(); });
+
+function start(server) {
+  const email = server.includes('@') && !server.includes('/') ? server : '';
+  const bare = email ? email.split('@').pop() : server;
+  let url;
+  try { url = new URL(/^[a-z]+:\/\//i.test(bare) ? bare : 'https://' + bare); } catch { return showError('Enter an email address or a server, such as mail.example.com.'); }
+  if (url.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(url.hostname)) return showError('The server address must use https.');
+  flow = { server, email, origins: [url.origin] };
+  return request(flow.origins).then((ok) => (ok ? guarded(discover) : showError('Sendfromgmail needs access to your mail server to send.')), (e) => showError(e.message));
+}
+function signIn() {
+  const origins = [...flow.origins, flow.issuerOrigin];
+  return request([...origins, 'http://127.0.0.1']).then((ok) => {
+    if (!ok) return showError('Sign-in needs this access. You can use an app password instead.');
+    flow.origins = [...new Set(origins)];
+    const work = async () => {
+      const { id } = await ask('signIn', { sessionUrl: flow.sessionUrl, issuer: flow.issuer, origins: flow.origins, clientId: f.clientId.value });
+      flow.waiting = id; step('waiting'); watch(id);
+    };
+    return guarded(work, work);
+  }, (e) => showError(e.message));
+}
+async function watch(id) {
+  while (flow.waiting === id) {
+    const r = await ask('signInResult', { id }).catch(() => null);
+    if (r) {
+      flow.waiting = null;
+      if (r.ok) return done();
+      step('choose'); showError(r.message);
+      return;
+    }
+    await new Promise((x) => setTimeout(x, 600));
+  }
+}
+async function done() { form.reset(); shape(); flow = {}; adding = false; step('find'); await render(); }
 
 form.addEventListener('submit', (event) => {
-  event.preventDefault(); showError(''); approve.hidden = true;
-  const fastmail = f.kind.value === 'fastmail';
-  let server = fastmail ? 'https://api.fastmail.com/jmap/session' : f.server.value.trim();
-  if (!server) return showError('Enter your server address.');
-  if (!f.secret.value) return showError('Enter your password or token.');
-  if (!fastmail && f.auth.value === 'basic' && !f.username.value.trim()) return showError('Enter your username.');
-  // permissions.request must run directly from the click, so work out the pattern here.
-  const bare = server.includes('@') && !server.includes('/') ? server.split('@').pop() : server;
-  let url;
-  try { url = new URL(/^[a-z]+:\/\//i.test(bare) ? bare : 'https://' + bare); } catch { return showError('Enter a server address, such as mail.example.com.'); }
-  if (url.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(url.hostname)) return showError('The server address must use https.');
-  origins = [url.origin];
-  api.permissions.request({ origins: [`${url.protocol}//${url.hostname}/*`] }).then((ok) => (ok ? attempt(server) : showError('Sendfromgmail needs access to your mail server to send.')), (e) => showError(e.message));
+  event.preventDefault();
+  const at = form.dataset.at || 'find';
+  if (at === 'find') { const server = f.server.value.trim(); return server ? start(server) : showError('Enter your email address or mail server.'); }
+  if (at === 'choose') return signIn();
+  if (at === 'password') {
+    if (f.auth.value === 'basic' && !f.username.value.trim()) return showError('Enter your username.');
+    if (!f.secret.value) return showError('Enter your password or token.');
+    const work = async () => { await ask('connect', { sessionUrl: flow.sessionUrl || flow.server, origins: flow.origins, auth: { type: f.auth.value, username: f.username.value.trim(), secret: f.secret.value } }); await done(); };
+    return guarded(work, work);
+  }
 });
+$('#fastmail').onclick = () => start('https://api.fastmail.com/jmap/session');
+$('#use-password').onclick = toPassword;
+$('#stop').onclick = async () => { flow.waiting = null; await ask('cancelSignIn').catch(() => {}); step('choose'); };
+for (const b of form.querySelectorAll('[data-back]')) b.onclick = () => step(b.closest('[data-step]').dataset.step === 'password' && flow.issuer ? 'choose' : 'find');
+$('[data-cancel]').onclick = () => { adding = false; form.reset(); flow = {}; step('find'); render(); };
 
 $('#new').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -107,8 +165,7 @@ $('#new').addEventListener('submit', async (event) => {
   catch (e) { err.textContent = e.message; err.hidden = false; }
   finally { button.disabled = false; }
 });
-$('#add').onclick = () => { adding = true; render(); f.server.focus(); };
-$('#cancel').onclick = () => { adding = false; form.reset(); shape(); showError(''); approve.hidden = true; render(); };
+$('#add').onclick = () => { adding = true; step('find'); render(); };
 for (const [id, key, get] of [['default', 'defaultAddress', (e) => e.value], ['undo', 'undoSeconds', (e) => Number(e.value)], ['match', 'matchReplies', (e) => e.checked], ['copy', 'copyToGmail', (e) => e.checked]])
   $('#' + id).addEventListener('change', async (e) => { await ask('settings', { patch: { [key]: get(e.target) } }); await render(); });
-shape(); render().catch((e) => showError(e.message));
+form.dataset.at = 'find'; shape(); render().catch((e) => showError(e.message));

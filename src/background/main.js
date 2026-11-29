@@ -1,6 +1,7 @@
 import { JmapClient, JmapError, sessionUrlFor } from '../lib/jmap.js';
 import { base64ToBytes } from '../lib/mime.js';
 import { runJob } from './jobs.js';
+import * as oauth from '../lib/oauth.js';
 
 const api = globalThis.browser ?? chrome;
 const area = api.storage.local;
@@ -31,11 +32,121 @@ const jobs = map('jobs'), drafts = map('drafts');
 
 const originPattern = (origin) => origin.replace(/:\d+$/, '') + '/*'; // match patterns carry no port
 
+// One renewal at a time per connection, because a provider may accept each refresh token once.
+const renewals = new Map();
+async function tokenFor(id, force) {
+  const auth = (await load()).connections[id]?.auth;
+  if (!auth) throw new JmapError('config', 'This mail server connection was removed.');
+  if (!force && auth.expiresAt - Date.now() > 60000) return auth.accessToken;
+  if (!renewals.has(id)) {
+    renewals.set(id, (async () => {
+      const current = (await load()).connections[id].auth;
+      const next = await oauth.renew(current);
+      await locked(async () => {
+        const d = await load();
+        // Do not bring back a connection that was removed, or replace a newer sign-in.
+        if (d.connections[id]?.auth.refreshToken !== current.refreshToken) return;
+        d.connections[id].auth = next;
+        await area.set({ connections: d.connections });
+      });
+      return next.accessToken;
+    })().finally(() => renewals.delete(id)));
+  }
+  return renewals.get(id);
+}
+
+async function checkAccess(list) {
+  for (const o of list) if (!(await api.permissions.contains({ origins: [originPattern(o)] }))) throw new JmapError('config', `Sendfromgmail no longer has access to ${o}. Open its settings and reconnect.`);
+}
+
 async function clientFor(id) {
   const c = (await load()).connections[id];
   if (!c) throw new JmapError('config', 'This mail server connection was removed.');
-  for (const o of c.origins) if (!(await api.permissions.contains({ origins: [originPattern(o)] }))) throw new JmapError('config', `Sendfromgmail no longer has access to ${o}. Open its settings and reconnect.`);
-  return new JmapClient(c);
+  await checkAccess(c.origins);
+  return new JmapClient(c, undefined, c.auth.type === 'oauth' ? (force) => tokenFor(id, force) : null);
+}
+
+// --- browser sign-in -------------------------------------------------------
+const session = api.storage.session;
+const RULE = 1;
+const LOOPBACK = 'http://127.0.0.1/*';
+const returnPage = api.runtime.getURL('src/options/return.html');
+
+async function armReturn(on) {
+  await api.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [RULE],
+    addRules: on ? [{ id: RULE, priority: 1, condition: { regexFilter: '^http://127\\.0\\.0\\.1/sendfromgmail\\?(.*)$', resourceTypes: ['main_frame'] }, action: { type: 'redirect', redirect: { regexSubstitution: `${returnPage}#\\1` } } }] : [],
+  });
+}
+// The loopback address is needed only during sign-in, so give it back afterwards.
+async function dropLoopback() {
+  const used = Object.values((await load()).connections).some((c) => c.origins.some((o) => originPattern(o) === LOOPBACK));
+  if (!used) await api.permissions.remove({ origins: [LOOPBACK] }).catch(() => {});
+}
+async function endSignIn(result) {
+  const { signIn } = await session.get('signIn');
+  await session.remove('signIn');
+  await armReturn(false).catch(() => {});
+  await dropLoopback();
+  if (result) await session.set({ signInResult: { ...result, id: signIn?.id } });
+}
+
+/** Handles the provider's answer, whichever way the browser delivered it. */
+async function finishSignIn(query) {
+  const { signIn } = await session.get('signIn');
+  if (!signIn) return { ok: false, message: 'There is no sign-in in progress.' };
+  let code;
+  try { code = oauth.readReturn(signIn.pending, new URLSearchParams(query)); } catch (e) {
+    // Another page can open the return address, so a wrong state must not end the real attempt.
+    if (e.kind !== 'state') await endSignIn({ ok: false, message: e.message });
+    return { ok: false, message: e.message };
+  }
+  // Use each attempt once, even if the answer arrives twice.
+  await session.remove('signIn'); await armReturn(false).catch(() => {});
+  let auth = null;
+  try {
+    await checkAccess(signIn.origins);
+    auth = await oauth.exchange(signIn.meta, signIn.pending, code);
+    const connection = { sessionUrl: signIn.sessionUrl, origins: signIn.origins, auth };
+    const client = new JmapClient(connection, undefined, async () => auth.accessToken);
+    const found = await client.identities();
+    auth.username = String((await client.session()).username || '');
+    const { count } = await saveConnection(connection, found);
+    await session.set({ signInResult: { ok: true, count, id: signIn.id } });
+    return { ok: true };
+  } catch (e) {
+    if (auth) await oauth.revoke(auth);
+    await session.set({ signInResult: { ok: false, message: e.message, kind: e.kind, origin: e.origin, id: signIn.id } });
+    return { ok: false, message: e.message };
+  } finally { await dropLoopback(); }
+}
+
+// If the redirect rule did not apply, the address still shows in the sign-in tab.
+api.tabs.onUpdated.addListener((tabId, change, tab) => {
+  const url = change.url || tab.url || '';
+  if (!url.startsWith(`${oauth.RETURN_URI}?`)) return;
+  session.get('signIn').then(({ signIn }) => {
+    if (signIn?.tabId !== tabId) return;
+    api.tabs.update(tabId, { url: `${returnPage}#${url.slice(oauth.RETURN_URI.length + 1)}` });
+  });
+});
+api.tabs.onRemoved.addListener((tabId) => {
+  session.get('signIn').then(({ signIn }) => { if (signIn?.tabId === tabId) endSignIn({ ok: false, message: 'Sign-in was cancelled.' }); });
+});
+
+function saveConnection(connection, found) {
+  return locked(async () => {
+    const d = await load();
+    const a = connection.auth;
+    const existing = Object.entries(d.connections).find(([, c]) => c.sessionUrl === connection.sessionUrl && c.auth.type === a.type && c.auth.username === a.username && (a.type !== 'bearer' || c.auth.secret === a.secret));
+    const id = existing?.[0] || crypto.randomUUID();
+    const old = existing?.[1].auth;
+    d.connections[id] = connection;
+    mergeAddresses(d, id, found);
+    await area.set({ connections: d.connections, addresses: d.addresses, settings: d.settings });
+    if (old?.type === 'oauth' && old.refreshToken && old.refreshToken !== a.refreshToken) oauth.revoke(old);
+    return { id, count: found.length };
+  });
 }
 
 const publicAddress = ({ id, email, name }) => ({ id, email, name });
@@ -71,27 +182,50 @@ const settingsApi = {
   async connect({ sessionUrl, origins, auth }) {
     const connection = { sessionUrl: sessionUrlFor(sessionUrl), origins: [...new Set(origins)], auth: { type: auth.type === 'bearer' ? 'bearer' : 'basic', username: auth.username || '', secret: auth.secret } };
     const found = await new JmapClient(connection).identities();
-    return locked(async () => {
-      const d = await load();
-      const existing = Object.entries(d.connections).find(([, c]) => c.sessionUrl === connection.sessionUrl && c.auth.username === connection.auth.username && c.auth.type === connection.auth.type && (c.auth.type === 'basic' || c.auth.secret === connection.auth.secret));
-      const id = existing?.[0] || crypto.randomUUID();
-      d.connections[id] = connection;
-      mergeAddresses(d, id, found);
-      await area.set({ connections: d.connections, addresses: d.addresses, settings: d.settings });
-      return { id, count: found.length };
-    });
+    return saveConnection(connection, found);
   },
+  /** Step 1: does this server name a sign-in service? */
+  async discover({ server, origins }) {
+    const sessionUrl = sessionUrlFor(server);
+    await checkAccess(origins);
+    if (!origins.includes(new URL(sessionUrl).origin)) throw new JmapError('config', 'Allow access to the server first.');
+    const issuer = await oauth.findIssuer(sessionUrl);
+    return { sessionUrl, issuer, issuerOrigin: issuer && new URL(issuer).origin };
+  },
+  /** Step 2: after the person approved the sign-in service, open it. */
+  async signIn({ sessionUrl, issuer, origins, clientId }) {
+    const list = [...new Set(origins)];
+    await checkAccess([...list, 'http://127.0.0.1']);
+    if (!list.includes(new URL(issuer).origin)) throw new JmapError('config', 'Allow access to the sign-in service first.');
+    const meta = await oauth.metadata(issuer);
+    for (const o of oauth.origins(meta)) if (!list.includes(o)) throw new JmapError('origin', `Sign-in also uses ${o}`, { origin: o, url: o });
+    const client = clientId?.trim() || await oauth.register(meta);
+    const { pending, url } = await oauth.begin(meta, client);
+    const id = crypto.randomUUID();
+    const { issuer: iss, token_endpoint, revocation_endpoint } = meta;
+    await session.remove('signInResult');
+    await armReturn(true);
+    const tab = await api.tabs.create({ url: 'about:blank' });
+    await session.set({ signIn: { id, tabId: tab.id, sessionUrl: sessionUrlFor(sessionUrl), origins: list, pending, meta: { issuer: iss, token_endpoint, revocation_endpoint } } });
+    await api.tabs.update(tab.id, { url });
+    return { id };
+  },
+  async cancelSignIn() { await endSignIn(null); },
+  async signInResult({ id }) { const { signInResult: r } = await session.get('signInResult'); return r && r.id === id ? r : null; },
+  async returned({ query }) { return finishSignIn(String(query).slice(0, 8192)); },
   async refresh({ id }) {
     const found = await (await clientFor(id)).identities();
     return locked(async () => { const d = await load(); if (d.connections[id]) mergeAddresses(d, id, found); await area.set({ addresses: d.addresses, settings: d.settings }); return { count: found.length }; });
   },
   remove: ({ id }) => locked(async () => {
     const d = await load();
+    const auth = d.connections[id]?.auth;
     const origins = d.connections[id]?.origins || [];
     delete d.connections[id];
     d.addresses = d.addresses.filter((a) => a.connectionId !== id);
     if (!d.addresses.some((a) => a.id === d.settings.defaultAddress)) d.settings.defaultAddress = '';
     await area.set({ connections: d.connections, addresses: d.addresses, settings: d.settings });
+    if (auth?.type === 'oauth') await oauth.revoke(auth);
     const used = new Set(Object.values(d.connections).flatMap((c) => c.origins.map(originPattern)));
     const unused = origins.map(originPattern).filter((p) => !used.has(p));
     if (unused.length) await api.permissions.remove({ origins: unused }).catch(() => {});

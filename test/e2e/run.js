@@ -1,5 +1,6 @@
 // Runs the unpacked extension against a Gmail fixture and a fake JMAP server.
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,12 +13,27 @@ const shots = path.join(root, '.e2e'); fs.mkdirSync(shots, { recursive: true });
 
 // --- fake JMAP server -----------------------------------------------------
 const jmap = { uploads: [], mail: [], submissions: [], imports: 0, mode: 'ok', auth: new Set() };
+const oa = { tokens: [], revoked: [], n: 0, used: 0, life: 3600 };
+const authOrigin = () => `http://localhost:${server.address().port}`; // a different origin from the mail server
 const server = http.createServer(async (req, res) => {
   const chunks = []; for await (const c of req) chunks.push(c);
   const body = Buffer.concat(chunks), origin = `http://127.0.0.1:${server.address().port}`;
   const json = (v) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(v)); };
-  if (req.headers.authorization !== 'Basic ' + Buffer.from('me:pass').toString('base64')) { res.statusCode = 401; return res.end(); }
-  if (req.url === '/.well-known/jmap') return json({ apiUrl: origin + '/api', uploadUrl: origin + '/up/{accountId}/', capabilities: { 'urn:ietf:params:jmap:core': { maxSizeUpload: 5e7 }, 'urn:ietf:params:jmap:submission': {} }, accounts: { a1: { name: 'me@own.example', accountCapabilities: { 'urn:ietf:params:jmap:mail': {}, 'urn:ietf:params:jmap:submission': {} } } } });
+  const u0 = new URL(req.url, origin), form = () => Object.fromEntries(new URLSearchParams(body.toString()));
+  // --- fake sign-in service: an issuer with a path, form login, rotating refresh tokens
+  if (u0.pathname === '/.well-known/oauth-protected-resource') return json({ resource: origin, authorization_servers: oa.off ? [] : [`${authOrigin()}/realms/r`] });
+  if (u0.pathname === '/.well-known/oauth-authorization-server/realms/r') return json({ issuer: oa.wrongIssuer ? 'https://evil.example' : `${authOrigin()}/realms/r`, authorization_endpoint: authOrigin() + '/login', token_endpoint: authOrigin() + '/token', revocation_endpoint: authOrigin() + '/revoke', ...(oa.noReg ? {} : { registration_endpoint: authOrigin() + '/reg' }), code_challenge_methods_supported: ['S256'], authorization_response_iss_parameter_supported: true, scopes_supported: ['openid', 'offline_access', 'urn:ietf:params:oauth:scope:mail'] });
+  if (u0.pathname === '/reg') { const r = JSON.parse(body); oa.reg = r; res.statusCode = 201; return json({ client_id: 'dyn-1' }); }
+  if (u0.pathname === '/login' && req.method === 'GET') { oa.req = Object.fromEntries(u0.searchParams); res.setHeader('Content-Type', 'text/html'); return res.end('<form method="post" action="/login"><button id="allow">Allow</button></form><form method="post" action="/login?no=1"><button id="deny">Deny</button></form>'); }
+  if (u0.pathname === '/login') { const back = new URL(oa.req.redirect_uri); back.search = new URLSearchParams({ ...(u0.searchParams.get('no') ? { error: 'access_denied' } : { code: 'c1' }), state: oa.req.state, iss: `${authOrigin()}/realms/r` }); res.writeHead(302, { Location: back.href }); return res.end(); }
+  if (u0.pathname === '/token') { const p = form(); oa.tokens.push(p.grant_type);
+    if (p.grant_type === 'authorization_code') { const ok = p.code === 'c1' && p.redirect_uri === oa.req.redirect_uri && createHash('sha256').update(p.code_verifier).digest('base64url') === oa.req.code_challenge; if (!ok) { res.statusCode = 400; return json({ error: 'invalid_grant' }); } }
+    else if (p.refresh_token !== oa.refresh) { res.statusCode = 400; return json({ error: 'invalid_grant' }); }
+    oa.n++; oa.access = 'at' + oa.n; oa.refresh = 'rt' + oa.n; return json({ access_token: oa.access, refresh_token: oa.refresh, token_type: 'Bearer', expires_in: oa.life }); }
+  if (u0.pathname === '/revoke') { oa.revoked.push(form().token); return json({}); }
+  if (oa.access && req.headers.authorization === 'Bearer ' + oa.access) oa.used++; else
+  if (req.headers.authorization !== 'Basic ' + Buffer.from('me:pass').toString('base64')) { res.statusCode = 401; res.setHeader('WWW-Authenticate', `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`); return res.end(); }
+  if (req.url === '/.well-known/jmap') return json({ username: 'me@own.example', apiUrl: origin + '/api', uploadUrl: origin + '/up/{accountId}/', capabilities: { 'urn:ietf:params:jmap:core': { maxSizeUpload: 5e7 }, 'urn:ietf:params:jmap:submission': {} }, accounts: { a1: { name: 'me@own.example', accountCapabilities: { 'urn:ietf:params:jmap:mail': {}, 'urn:ietf:params:jmap:submission': {} } } } });
   if (req.url.startsWith('/up/')) { jmap.uploads.push(body.toString()); return json({ blobId: 'b' + jmap.uploads.length }); }
   const out = []; let created = null;
   for (const [name, a, id] of JSON.parse(body).methodCalls) {
@@ -51,7 +67,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sendfromgmail-'));
 const ext = path.join(dir, 'ext');
 for (const d of ['src', 'icons', 'manifest.json']) fs.cpSync(path.join(root, d), path.join(ext, d), { recursive: true });
 const mf = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json')));
-mf.host_permissions.push('http://127.0.0.1/*');
+mf.host_permissions.push('http://127.0.0.1/*', 'http://localhost/*');
 fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(mf));
 const ctx = await chromium.launchPersistentContext(path.join(dir, 'profile'), { channel: process.env.CHROME_PATH ? undefined : 'chromium', executablePath: process.env.CHROME_PATH, headless: true, viewport: { width: 1000, height: 720 }, colorScheme: process.env.DARK ? 'dark' : 'light', args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--headless=new'] });
 
@@ -78,11 +94,12 @@ page = opt;
 await step('settings: wrong password is explained', async () => {
   await opt.goto(`chrome-extension://${id}/src/options/options.html`);
   await opt.waitForSelector('#connect:not([hidden])'); await opt.screenshot({ path: path.join(shots, 'settings-empty.png'), fullPage: true });
-  await opt.fill('[name=server]', origin); await opt.fill('[name=username]', 'me'); await opt.fill('[name=secret]', 'nope'); await opt.click('#go');
+  oa.off = true; await opt.fill('#connect [name=server]', origin); await opt.click('[name=go]'); await opt.waitForSelector('[data-step=password]:not([hidden])'); oa.off = false;
+  await opt.fill('[name=username]', 'me'); await opt.fill('[name=secret]', 'nope'); await opt.click('[name=connect]');
   await until(async () => /did not accept/.test(await opt.textContent('.error')), 'error text');
 });
 await step('settings: connect and list addresses', async () => {
-  await opt.fill('[name=secret]', 'pass'); await opt.click('#go'); await opt.waitForSelector('#addresses li');
+  await opt.fill('[name=secret]', 'pass'); await opt.click('[name=connect]'); await opt.waitForSelector('#addresses li');
   assert.equal(await opt.locator('#addresses li').count(), 3);
   await opt.fill('input[placeholder="you@wild.example"]', 'any@wild.example'); await opt.click('#addresses button'); await until(async () => await opt.locator('#addresses li').count() === 4, 'wildcard address');
   await opt.selectOption('#undo', '0'); await opt.screenshot({ path: path.join(shots, 'settings.png'), fullPage: true });
@@ -113,6 +130,38 @@ async function gmailPage(tweak) {
 const value = (name) => page.evaluate((n) => window[n], name);
 const setDraft = (d, rm = '') => page.evaluate(([x, r]) => { document.querySelector('[name=draft]').value = x; document.querySelector('[name=rm]').value = r; }, [d, rm]);
 
+const remove = async () => { opt.once('dialog', (d) => d.accept()); await opt.click('.conn button:has-text("Remove")'); await opt.waitForSelector('[data-step=find]:not([hidden])'); };
+const toSignIn = async () => { await opt.fill('#connect [name=server]', origin); await opt.click('[name=go]'); await opt.waitForSelector('[data-step=choose]:not([hidden])'); };
+const signInTab = async () => { const [tab] = await Promise.all([ctx.waitForEvent('page'), opt.click('[name=signin]')]); await tab.waitForSelector('#allow'); return tab; };
+await step('sign-in: names the provider, and Deny is explained', async () => {
+  await remove(); await opt.setViewportSize({ width: 1000, height: 720 }); await toSignIn(); assert.match(await opt.textContent('[name=signin]'), /^Sign in at localhost:/); await opt.screenshot({ path: path.join(shots, 'signin.png') });
+  const tab = await signInTab(); assert.equal(oa.reg.redirect_uris[0], 'http://127.0.0.1/sendfromgmail'); await tab.click('#deny');
+  await until(async () => /cancelled/.test(await opt.textContent('.error')), 'cancelled'); assert.equal(oa.tokens.length, 0); await tab.close().catch(() => {});
+});
+await step('sign-in: a forged return does not end or complete the real attempt', async () => {
+  const tab = await signInTab(); const evil = await ctx.newPage(); await evil.goto(`chrome-extension://${id}/src/options/return.html#code=c1&state=guess`); await evil.waitForSelector('text=does not match'); assert.equal(oa.tokens.length, 0); await evil.close();
+  await tab.click('#allow'); await opt.waitForSelector('#addresses li'); assert.match(await opt.textContent('.conn small'), /Signed in as me@own\.example/);
+  assert.equal(oa.req.code_challenge_method, 'S256'); assert.deepEqual(oa.tokens, ['authorization_code']); assert.ok(oa.used > 0);
+});
+await step('sign-in: an expiring token is renewed once, and the new refresh token is kept', async () => {
+  const age = () => opt.evaluate(async () => { const { connections } = await chrome.storage.local.get('connections'); for (const c of Object.values(connections)) c.auth.expiresAt = Date.now(); await chrome.storage.local.set({ connections }); });
+  await age(); await Promise.all([1, 2].map(() => opt.evaluate(async () => { const { connections } = await chrome.storage.local.get('connections'); return chrome.runtime.sendMessage({ to: 'settings', method: 'refresh', args: { id: Object.keys(connections)[0] } }); })));
+  assert.deepEqual(oa.tokens, ['authorization_code', 'refresh_token']);
+  await age(); await opt.click('.conn button:has-text("Check")'); await until(async () => /Working/.test(await opt.textContent('.conn small')), 'check'); assert.equal(oa.tokens.length, 3);
+});
+await step('sign-in: a token the server rejects early is renewed and the request repeated', async () => {
+  oa.access = 'rotated-by-server'; await opt.click('.conn button:has-text("Check")'); await until(() => oa.tokens.length === 4, 'renewed'); await until(async () => /Working/.test(await opt.textContent('.conn small')), 'check');
+});
+await step('sign-in: an ended sign-in says so; removing revokes', async () => {
+  const keep = oa.refresh; oa.refresh = 'gone'; oa.access = 'gone'; await opt.click('.conn button:has-text("Check")'); await until(async () => /sign-in has ended/.test(await opt.textContent('.conn small')), 'ended');
+  oa.refresh = keep; await remove(); assert.deepEqual(oa.revoked, [keep]);
+});
+await step('sign-in: no registration asks for a client ID; a wrong issuer is refused', async () => {
+  oa.noReg = true; await toSignIn(); await opt.click('[name=signin]'); await until(async () => /client ID/.test(await opt.textContent('.error')), 'client id'); assert.ok(await opt.isVisible('[name=clientId]')); await opt.screenshot({ path: path.join(shots, 'signin-client.png') });
+  oa.wrongIssuer = true; await opt.click('[name=signin]'); await until(async () => /could not be read/.test(await opt.textContent('.error')), 'issuer'); oa.wrongIssuer = false;
+  await opt.fill('[name=clientId]', 'given'); const tab = await signInTab(); assert.equal(oa.req.client_id, 'given'); await tab.click('#allow'); await opt.waitForSelector('#addresses li'); oa.noReg = false;
+  await opt.fill('input[placeholder="you@wild.example"]', 'any@wild.example'); await opt.click('#addresses button'); await until(async () => await opt.locator('#addresses li').count() === 4, 'wildcard address'); await opt.selectOption('#undo', '0');
+});
 await step('settings: the server decides which new addresses are allowed', async () => {
   await opt.fill('#new [name=email]', 'x@other.example'); await opt.click('#new button'); await until(async () => /not yours/.test(await opt.textContent('#new .error')), 'refused');
   await opt.fill('#new [name=email]', 'new@own.example'); await opt.click('#new button'); await until(async () => await opt.locator('#addresses li').count() === 5, 'added');

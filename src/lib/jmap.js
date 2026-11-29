@@ -4,7 +4,7 @@ export const CORE = 'urn:ietf:params:jmap:core';
 export const MAIL = 'urn:ietf:params:jmap:mail';
 export const SUBMISSION = 'urn:ietf:params:jmap:submission';
 
-/** kind: auth | network | origin | unsupported | refused | unknown | config */
+/** kind: auth | expired | client | state | network | origin | unsupported | refused | unknown | config */
 export class JmapError extends Error {
   constructor(kind, message, extra = {}) { super(message); this.name = 'JmapError'; this.kind = kind; Object.assign(this, extra); }
 }
@@ -46,8 +46,11 @@ function refusal(err) {
 }
 
 export class JmapClient {
-  /** @param connection {sessionUrl, origins: string[], auth: {type, username, secret}} */
-  constructor(connection, fetchFn = (...a) => fetch(...a)) { this.c = connection; this.fetch = fetchFn; this.s = null; }
+  /**
+   * @param connection {sessionUrl, origins: string[], auth: {type, username, secret}}
+   * @param token for OAuth: async (force) => access token, renewing it when needed
+   */
+  constructor(connection, fetchFn = (...a) => fetch(...a), token = null) { this.c = connection; this.fetch = fetchFn; this.token = token; this.s = null; }
 
   #allowed(url) {
     const u = new URL(url, this.s?.base || this.c.sessionUrl);
@@ -56,13 +59,14 @@ export class JmapClient {
     return u.href;
   }
 
-  async #http(url, init = {}, { timeout = 60000, uncertain = false } = {}) {
+  async #http(url, init = {}, { timeout = 60000, uncertain = false, renewed = false } = {}) {
     const target = this.#allowed(url);
+    const authorization = this.token ? `Bearer ${await this.token(renewed)}` : authHeader(this.c.auth);
     let res;
     try {
       res = await this.fetch(target, {
         ...init, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
-        headers: { Accept: 'application/json', ...init.headers, Authorization: authHeader(this.c.auth) },
+        headers: { Accept: 'application/json', ...init.headers, Authorization: authorization },
         signal: AbortSignal.timeout(timeout),
       });
     } catch (e) {
@@ -72,6 +76,8 @@ export class JmapClient {
       const u = new URL(res.url);
       throw new JmapError('origin', `The server redirected to ${u.origin}`, { origin: u.origin, url: u.href });
     }
+    // 401 means the request was not carried out, so it is safe to renew and repeat it once.
+    if (res.status === 401 && this.token && !renewed) return this.#http(url, init, { timeout, uncertain, renewed: true });
     if (res.status === 401 || res.status === 403) throw new JmapError('auth', 'The server did not accept the sign-in details.');
     if (res.status === 413) throw new JmapError('refused', 'The message is larger than the server allows.');
     if (!res.ok) throw new JmapError(uncertain && res.status >= 500 ? 'unknown' : 'network', `The mail server answered with error ${res.status}.`);
