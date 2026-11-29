@@ -34,7 +34,7 @@ const originPattern = (origin) => origin.replace(/:\d+$/, '') + '/*'; // match p
 async function clientFor(id) {
   const c = (await load()).connections[id];
   if (!c) throw new JmapError('config', 'This mail server connection was removed.');
-  for (const o of c.origins) if (!(await api.permissions.contains({ origins: [originPattern(o)] }))) throw new JmapError('config', `Postern no longer has access to ${o}. Open its settings and reconnect.`);
+  for (const o of c.origins) if (!(await api.permissions.contains({ origins: [originPattern(o)] }))) throw new JmapError('config', `Sendfromgmail no longer has access to ${o}. Open its settings and reconnect.`);
   return new JmapClient(c);
 }
 
@@ -52,7 +52,7 @@ const gmailApi = {
   async send({ draftId, addressId, mime, gmailAddress, again }) {
     const { addresses, settings } = await load();
     const identity = addresses.find((a) => a.id === addressId && a.enabled);
-    if (!identity) throw new JmapError('config', 'This address is no longer set up in Postern.');
+    if (!identity) throw new JmapError('config', 'This address is no longer set up in Sendfromgmail.');
     const bytes = base64ToBytes(mime);
     const copyTo = settings.copyToGmail && isEmail(gmailAddress) ? gmailAddress.replace(/^([^+@]+)(\+[^@]*)?@/, '$1+sent@') : '';
     return runJob(jobs, { draftId, bytes, identity, copyTo, clientFor, client: await clientFor(identity.connectionId), again: again === true });

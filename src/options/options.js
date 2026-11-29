@@ -4,7 +4,7 @@ const form = $('#connect'), f = form.elements, errorEl = $('.error', form), appr
 
 async function ask(method, args) {
   const r = await api.runtime.sendMessage({ to: 'settings', method, args });
-  if (!r?.ok) throw Object.assign(new Error(r?.message || 'Postern did not answer. Reload this page.'), r);
+  if (!r?.ok) throw Object.assign(new Error(r?.message || 'Sendfromgmail did not answer. Reload this page.'), r);
   return r.value;
 }
 function el(tag, props = {}, ...kids) {
@@ -27,7 +27,7 @@ async function render() {
       catch (e) { status.textContent = e.message; check.disabled = false; }
     } });
     const remove = el('button', { type: 'button', className: 'plain', textContent: 'Remove', onclick: async () => {
-      if (!confirm(`Remove ${new URL(c.sessionUrl).host} and its addresses from Postern?`)) return;
+      if (!confirm(`Remove ${new URL(c.sessionUrl).host} and its addresses from Sendfromgmail?`)) return;
       await ask('remove', { id: c.id }); await render();
     } });
     return el('div', { className: 'conn' }, el('div', {}, el('b', { textContent: new URL(c.sessionUrl).host }), status), el('div', {}, check, remove));
@@ -72,7 +72,7 @@ async function attempt(sessionUrl) {
     if (e.kind === 'origin') {
       // Discovery moved to another address. Use it only after the person agrees.
       approve.hidden = false;
-      $('p', approve).textContent = `The server uses ${e.origin}. Allow Postern to send your sign-in details there too?`;
+      $('p', approve).textContent = `The server uses ${e.origin}. Allow Sendfromgmail to send your sign-in details there too?`;
       $('button', approve).onclick = async () => {
         if (!(await api.permissions.request({ origins: [e.origin.replace(/:\d+$/, '') + '/*'] }))) return showError('Access was not allowed.');
         approve.hidden = true; origins.push(e.origin);
@@ -96,7 +96,7 @@ form.addEventListener('submit', (event) => {
   try { url = new URL(/^[a-z]+:\/\//i.test(bare) ? bare : 'https://' + bare); } catch { return showError('Enter a server address, such as mail.example.com.'); }
   if (url.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(url.hostname)) return showError('The server address must use https.');
   origins = [url.origin];
-  api.permissions.request({ origins: [`${url.protocol}//${url.hostname}/*`] }).then((ok) => (ok ? attempt(server) : showError('Postern needs access to your mail server to send.')), (e) => showError(e.message));
+  api.permissions.request({ origins: [`${url.protocol}//${url.hostname}/*`] }).then((ok) => (ok ? attempt(server) : showError('Sendfromgmail needs access to your mail server to send.')), (e) => showError(e.message));
 });
 
 $('#new').addEventListener('submit', async (event) => {

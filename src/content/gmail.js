@@ -55,10 +55,10 @@ function recipients(root, field) {
 export function readScreen(root) {
   const ed = editor(root);
   const subject = root.querySelector('input[name="subjectbox"]');
-  if (!ed || !subject) throw new ReadError('Postern could not read this compose window.');
+  if (!ed || !subject) throw new ReadError('Sendfromgmail could not read this compose window.');
   if (root.querySelector('[role="progressbar"]')) throw new ReadError('Wait for attachments to finish uploading.');
   const [to, cc, bcc] = ['to', 'cc', 'bcc'].map((f) => recipients(root, f));
-  if (to === null && cc === null && bcc === null) throw new ReadError('Postern could not read the recipients. Click them to expand, then send again.');
+  if (to === null && cc === null && bcc === null) throw new ReadError('Sendfromgmail could not read the recipients. Click them to expand, then send again.');
   if (!(to?.length || cc?.length || bcc?.length)) throw new ReadError('Add at least one recipient.');
   return { to: to || [], cc: cc || [], bcc: bcc || [], subject: subject.value, html: ed.innerHTML, attachments: root.querySelectorAll('.dL').length };
 }

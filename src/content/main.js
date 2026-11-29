@@ -6,9 +6,9 @@ export function start(api) {
   const ask = async (method, args) => {
     let r;
     try { r = await api.runtime.sendMessage({ to: 'gmail', method, args }); } catch {
-      throw Object.assign(new Error('Postern was updated or turned off. Reload Gmail.'), { kind: 'gone' });
+      throw Object.assign(new Error('Sendfromgmail was updated or turned off. Reload Gmail.'), { kind: 'gone' });
     }
-    if (!r) throw Object.assign(new Error('Postern did not answer. Reload Gmail.'), { kind: 'gone' });
+    if (!r) throw Object.assign(new Error('Sendfromgmail did not answer. Reload Gmail.'), { kind: 'gone' });
     if (!r.ok) throw Object.assign(new Error(r.message), { kind: r.kind });
     return r.value;
   };
@@ -34,7 +34,7 @@ export function start(api) {
     }
     if (!missing) { missingSince = 0; banner(null); }
     else if (!missingSince) { missingSince = Date.now(); setTimeout(scan, 4000); }
-    else if (Date.now() - missingSince > 3500) banner('Postern cannot find Gmail’s Send button, so it cannot change who a message is from. Gmail’s own Send uses your Gmail address.');
+    else if (Date.now() - missingSince > 3500) banner('Sendfromgmail cannot find Gmail’s Send button, so it cannot change who a message is from. Gmail’s own Send uses your Gmail address.');
   }
 
   // Guard every way Gmail starts a send. Window capture runs before Gmail's own handlers.

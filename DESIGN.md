@@ -1,6 +1,6 @@
-# Postern design
+# Sendfromgmail design
 
-Send mail from your own address while writing in Gmail. Postern is a browser
+Send mail from your own address while writing in Gmail. Sendfromgmail is a browser
 extension only: no helper app, no relay, no Google API project, no OAuth grant.
 
 ## Goals
@@ -24,7 +24,7 @@ mobile apps, scheduled send, confidential mode, contact sync.
 
 1. The person picks an address. Gmail's Send buttons are hidden and its send
    shortcuts are blocked for that compose window.
-2. On Send, Postern makes Gmail save, then downloads the draft as MIME with the
+2. On Send, Sendfromgmail makes Gmail save, then downloads the draft as MIME with the
    signed-in Gmail session (`view=att`, undocumented).
 3. Recipients, subject, text, links, formatting and attachments are compared
    with the compose window. A content difference stops the send. A formatting
@@ -32,7 +32,7 @@ mobile apps, scheduled send, confidential mode, contact sync.
 4. A countdown allows Undo. The compose window is compared again afterwards.
 5. The background worker rewrites headers, uploads the message, imports it into
    Drafts and submits it. The server moves it to Sent.
-6. Postern discards the Gmail draft.
+6. Sendfromgmail discards the Gmail draft.
 
 ## Headers
 
@@ -46,7 +46,7 @@ Removed: `Bcc` (kept in the envelope), `Sender`, read-receipt requests, and
 
 Each send is a job in extension storage, written before each network step:
 `prepared → submitting → sent`. A clear server refusal becomes
-`rejected`. After a lost response Postern looks for the message's `Message-ID`
+`rejected`. After a lost response Sendfromgmail looks for the message's `Message-ID`
 in Sent and Drafts, and for a submission of it. It retries only when
 the server says it was not submitted. Otherwise the person decides.
 
@@ -61,7 +61,7 @@ that runs at the same instant as the original depends on the server's locking.
 
 | Part | May see |
 |---|---|
-| Gmail page | Nothing of Postern's beyond its interface elements |
+| Gmail page | Nothing of Sendfromgmail's beyond its interface elements |
 | Content script | Addresses and the draft being sent. Never credentials |
 | Background worker | Credentials and the message during a send |
 | JMAP server | The message, like any mail server |
@@ -75,19 +75,19 @@ except on localhost. No analytics; no other network requests.
 
 All Gmail selectors are in `src/content/gmail.js`. They use form field names
 where possible and never match displayed text, so any Gmail language works. If
-a compose window is found but its Send controls are not, Postern shows a
+a compose window is found but its Send controls are not, Sendfromgmail shows a
 warning instead of failing quietly.
 
 ## Sent copy in Gmail
 
 Without the Gmail API, nothing can be placed in Gmail's Sent folder. The server
-keeps the real Sent copy. Optionally Postern adds the Gmail account as an extra
+keeps the real Sent copy. Optionally Sendfromgmail adds the Gmail account as an extra
 envelope recipient (`you+sent@gmail.com`), so a filter can mark it read.
 
 ## Interface
 
 - **Compose:** a compact address chip beside Send. With an address chosen, Send
-  becomes Postern's button and names the address.
+  becomes Sendfromgmail's button and names the address.
 - **Progress:** a small panel above Send for checks, countdown, Undo and errors.
 - **Settings:** connect a server, choose addresses, Gmail copy, undo time.
   Light and dark, keyboard operable, usable at phone width.

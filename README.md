@@ -1,8 +1,8 @@
-# Postern
+# Sendfromgmail
 
 Write in Gmail. Send from your own address.
 
-Gmail is removing "Send mail as" for outside addresses in January 2027. Postern
+Gmail is removing "Send mail as" for outside addresses in January 2027. Sendfromgmail
 is a browser extension that adds an address picker to Gmail's compose window and
 sends through **your own JMAP mail server**. There is no helper app, relay,
 Google API project or OAuth grant, and no company server in between.
@@ -24,7 +24,7 @@ can change. Read [what has been tested](#what-has-been-tested) first.
 1. Download this repository.
 2. Open `chrome://extensions`, turn on **Developer mode**, choose **Load
    unpacked** and select the folder.
-3. Postern's settings open. Connect your server with an app password or token.
+3. Sendfromgmail's settings open. Connect your server with an app password or token.
 4. Reload Gmail.
 
 There is no build step. Update by downloading again and pressing Reload. In
@@ -32,7 +32,7 @@ Firefox, use `about:debugging` for a temporary install.
 
 ## Use
 
-Choose an address beside Send. Postern's button replaces Gmail's and names the
+Choose an address beside Send. Sendfromgmail's button replaces Gmail's and names the
 address. Before sending it saves the draft, downloads it and compares it with
 what you see. If they differ, it does not send. Undo works until the countdown
 ends; keep the tab open.
@@ -40,7 +40,7 @@ ends; keep the tab open.
 Replies start from the address the message was sent to.
 
 **Sent mail** is filed on your mail server. Gmail's own Sent folder cannot be
-filled without the Gmail API. Postern can instead send a copy to
+filled without the Gmail API. Sendfromgmail can instead send a copy to
 `you+sent@gmail.com`; settings explain the filter that keeps it out of the inbox.
 
 ## Limits
@@ -49,7 +49,7 @@ filled without the Gmail API. Postern can instead send a copy to
 - No scheduled send or confidential mode from your own addresses.
 - Gmail's signature is used. Colour, font and size changes alone are not compared.
 - `Bcc` is removed before upload, so your server's Sent copy does not list it.
-- If Gmail's draft cannot be discarded after a send, Postern tells you. It will
+- If Gmail's draft cannot be discarded after a send, Sendfromgmail tells you. It will
   not send that draft again without asking.
 
 ## Privacy and security
@@ -78,7 +78,7 @@ smallest compose window, Fastmail, Cyrus, Firefox.
 
 ## If Gmail changes
 
-Everything that knows Gmail's page is in `src/content/gmail.js`. Postern shows a
+Everything that knows Gmail's page is in `src/content/gmail.js`. Sendfromgmail shows a
 warning when it cannot find Gmail's Send controls.
 
 MIT license. Not affiliated with Google.

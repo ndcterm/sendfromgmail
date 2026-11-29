@@ -49,7 +49,7 @@ export class Compose {
 
   setState(state) {
     this.state = state;
-    if (this.address && !this.current()) { this.address = ''; this.panel.error(this.chip.host, 'The address chosen for this message was removed from Postern. Choose one before sending.'); }
+    if (this.address && !this.current()) { this.address = ''; this.panel.error(this.chip.host, 'The address chosen for this message was removed from Sendfromgmail. Choose one before sending.'); }
     this.render();
   }
 

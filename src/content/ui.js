@@ -64,7 +64,7 @@ const isDark = () => {
 };
 function shadowHost() {
   const host = document.createElement('div');
-  host.setAttribute('data-postern', '');
+  host.setAttribute('data-sendfromgmail', '');
   const root = host.attachShadow({ mode: 'closed' });
   const style = document.createElement('style'); style.textContent = CSS;
   const body = document.createElement('div'); root.append(style, body);

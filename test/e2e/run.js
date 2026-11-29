@@ -47,7 +47,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
 // --- extension copy with the test server pre-approved ---------------------
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'postern-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sendfromgmail-'));
 const ext = path.join(dir, 'ext');
 for (const d of ['src', 'icons', 'manifest.json']) fs.cpSync(path.join(root, d), path.join(ext, d), { recursive: true });
 const mf = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json')));
@@ -93,11 +93,11 @@ await step('settings: connect and list addresses', async () => {
 async function ui(p) {
   const cdp = await ctx.newCDPSession(p);
   return {
-    async texts() { const { root: r } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }); const out = []; const walk = (n, inside) => { const mine = inside || (n.attributes || []).includes('data-postern'); if (mine && n.nodeName === 'STYLE') return; if (mine && n.nodeType === 3) out.push(n.nodeValue); for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, mine); }; walk(r, false); return out.join(' | '); },
+    async texts() { const { root: r } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }); const out = []; const walk = (n, inside) => { const mine = inside || (n.attributes || []).includes('data-sendfromgmail'); if (mine && n.nodeName === 'STYLE') return; if (mine && n.nodeType === 3) out.push(n.nodeValue); for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, mine); }; walk(r, false); return out.join(' | '); },
     async click(text) {
       const { root: r } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true }); let hit = null;
       const textOf = (n) => n.nodeType === 3 ? n.nodeValue : n.nodeName === 'STYLE' ? '' : (n.children || []).map(textOf).join('');
-      const walk = (n, inside) => { const mine = inside || (n.attributes || []).includes('data-postern'); if (mine && n.nodeName === 'BUTTON' && textOf(n).includes(text) && !hit) hit = n.backendNodeId; for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, mine); }; walk(r, false);
+      const walk = (n, inside) => { const mine = inside || (n.attributes || []).includes('data-sendfromgmail'); if (mine && n.nodeName === 'BUTTON' && textOf(n).includes(text) && !hit) hit = n.backendNodeId; for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) walk(c, mine); }; walk(r, false);
       if (!hit) throw new Error('no button: ' + text);
       const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: hit }); const q = model.content; await p.mouse.click((q[0] + q[4]) / 2, (q[1] + q[5]) / 2);
     },

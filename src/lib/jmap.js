@@ -160,7 +160,7 @@ export class JmapClient {
    */
   async importAndSubmit({ accountId, blobId, identityId, mailFrom, recipients, drafts, sent }) {
     const [{ state }] = await this.call([['Email/get', { accountId, ids: [], properties: ['id'] }, '0']]);
-    if (!state) throw new JmapError('unsupported', 'The server does not report mail state, which Postern needs to avoid sending twice.');
+    if (!state) throw new JmapError('unsupported', 'The server does not report mail state, which Sendfromgmail needs to avoid sending twice.');
     const answer = await this.call([
       ['Email/import', { accountId, ifInState: state, emails: { m: { blobId, mailboxIds: { [drafts]: true }, keywords: { $draft: true, $seen: true } } } }, 'i'],
       ['EmailSubmission/set', {
