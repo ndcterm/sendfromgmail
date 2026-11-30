@@ -31,13 +31,25 @@ export function replyTarget(root) {
   return /^msg-[a-z]:/.test(v) ? v : '';
 }
 
-/** Where a From line belongs: above the subject, in the block that also holds the recipients. */
+/** Where a From line belongs: above the recipients, where Gmail puts its own. */
 export function fromSlot(root) {
   const subject = root.querySelector('input[name="subjectbox"]'), to = root.querySelector('div[name="to"]');
   if (!subject || !to) return null;
-  let n = subject;
-  while (n.parentElement && n.parentElement !== root && !n.parentElement.contains(to)) n = n.parentElement;
-  return n.parentElement?.contains(to) ? { parent: n.parentElement, before: n } : null;
+  let n = to;
+  while (n.parentElement && n.parentElement !== root && !n.parentElement.contains(subject)) n = n.parentElement;
+  return n.parentElement?.contains(subject) ? { parent: n.parentElement, before: n } : null;
+}
+
+const hiddenByUs = (row) => row.style.getPropertyPriority('display') === 'important';
+/** Gmail's own From row, which it shows when the account has Send-as addresses. */
+export function nativeFrom(root) {
+  const to = root.querySelector('div[name="to"]')?.closest('tr');
+  const row = [...(to?.parentElement?.children || [])].find((r) => r !== to && !r.querySelector('div[name]') && (r.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING) && r.querySelector('[role="button"][aria-haspopup="true"]'));
+  return row && (hiddenByUs(row) || row.style.display !== 'none') ? row : null;
+}
+export function hideFrom(row, hide) {
+  if (hide && !hiddenByUs(row)) row.style.setProperty('display', 'none', 'important');
+  else if (!hide && hiddenByUs(row)) row.style.removeProperty('display');
 }
 
 /** The account's address from its menu. */

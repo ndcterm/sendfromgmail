@@ -82,6 +82,10 @@ export class Compose {
     const a = this.current();
     this.controls.native.style.setProperty('display', this.blocking() ? 'none' : '', 'important');
     if (!this.blocking()) this.controls.native.style.removeProperty('display');
+    // One From row at a time: Gmail's own, with its Send-as list, only while Gmail sends.
+    const row = gmail.nativeFrom(this.root), mine = Boolean(a) || !this.ready || this.needsPick;
+    if (row) gmail.hideFrom(row, mine);
+    this.line.host.style.display = row && !mine ? 'none' : 'block';
     const [local, domain] = (a?.email || '').split('@');
     const shared = a && this.state.addresses.some((x) => x.id !== a.id && x.email.split('@')[0].toLowerCase() === local.toLowerCase());
     this.chip.render({ ready: this.ready, needsPick: this.needsPick, address: a, label: shared ? `@${domain}` : a?.email, gmailAddress: gmail.fromEmail(this.root), busy: this.busy, inLine: this.line.host.getClientRects().length > 0 });
@@ -189,5 +193,5 @@ export class Compose {
 
   cancel() { this.run++; this.stop(); this.panel.close(); }
   stop() { this.busy = false; this.render(); }
-  dispose() { this.run++; this.busy = false; this.panel.close(); this.sizes.disconnect(); this.chip.host.remove(); this.line.host.remove(); }
+  dispose() { this.run++; this.busy = false; this.panel.close(); this.sizes.disconnect(); const row = gmail.nativeFrom(this.root); if (row) gmail.hideFrom(row, false); this.chip.host.remove(); this.line.host.remove(); }
 }

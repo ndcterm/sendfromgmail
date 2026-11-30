@@ -41,12 +41,12 @@ again and press Reload on the extensions page.
 
 ## Use
 
-Choose an address in the **From** line above the subject, as with Gmail's own Send-as.
+Choose an address in the **From** line above the recipients, as with Gmail's own Send-as.
 The Send button changes colour, and Gmail's own Send and its shortcuts are blocked for
 that message. When Gmail folds the header away, as it does in some replies, the address
 appears beside Send instead. Replies start from the address the message was sent to.
-If Gmail still lists its own Send-as addresses, its From menu stays until you remove them
-there; Sendfromgmail's From line decides who the message is from.
+If Gmail lists its own Send-as addresses, its From row is replaced while one of yours is
+chosen. Choose the Gmail address to get it back; the picker then moves beside Send.
 
 ![Undo before a message is sent](docs/undo.png)
 

@@ -191,17 +191,27 @@ await step('Gmail address: native Send is untouched', async () => {
   await gmailPage(); await page.click('#nsend'); assert.ok(await value('native') > 0); await page.screenshot({ path: path.join(shots, 'compose-gmail.png') });
 });
 let u;
-await step('the From line sits above the subject, and switches between addresses', async () => {
-  u = await gmailPage(); const at = async () => page.evaluate(() => { const l = document.querySelector('form > [data-sendfromgmail]'); return l && l.nextElementSibling?.name; });
-  assert.equal(await at(), 'subjectbox');
+await step('the From line sits above the recipients, and switches between addresses', async () => {
+  u = await gmailPage(); const at = async () => page.evaluate(() => { const l = document.querySelector('form > [data-sendfromgmail]'); return l && l.nextElementSibling?.className; });
+  assert.equal(await at(), 'fX');
   for (const [pick, shown] of [['me@own.example', /Me Person <me@own\.example>/], ['team@own.example', /Team <team@own\.example>/], ['any@wild.example', /any@wild\.example/]]) {
     const now = /<?(\S+@\S+?)>?(?: |$)/.exec((await u.texts()).split(' | ').find((t) => /@/.test(t)))[1];
     await u.click(now); await u.click(pick); await until(async () => shown.test(await u.texts()), pick); assert.ok(!(await page.isVisible('#nsend')));
   }
   assert.doesNotMatch(await u.buttons(), /Choose|any@wild.*any@wild/s); await page.screenshot({ path: path.join(shots, 'compose-fromline.png') });
   await page.evaluate(() => { document.querySelector('form').style.display = 'none'; }); await until(async () => /any@wild\.example/.test(await u.buttons(true)), 'address on the chip when the header is folded');
-  await page.evaluate(() => { document.querySelector('form').style.display = ''; document.querySelector('form > [data-sendfromgmail]').remove(); }); await until(async () => await at() === 'subjectbox', 'put back when Gmail rebuilds the header');
+  await page.evaluate(() => { document.querySelector('form').style.display = ''; document.querySelector('form > [data-sendfromgmail]').remove(); }); await until(async () => await at() === 'fX', 'put back when Gmail rebuilds the header');
   await u.click('any@wild.example'); await u.click('you@gmail.com'); await until(() => page.isVisible('#nsend'), 'Gmail again');
+});
+await step('only one From row shows when Gmail has its own', async () => {
+  u = await gmailPage(); const line = () => page.evaluate(() => document.querySelector('form > [data-sendfromgmail]').getClientRects().length > 0);
+  const poke = () => page.evaluate(() => document.querySelector('form').append(document.createElement('i')));
+  await page.evaluate(() => { document.querySelector('#nfrom').style.display = ''; }); await poke();
+  await until(async () => await page.isVisible('#nfrom') && !(await line()), 'Gmail’s own row while Gmail sends');
+  await u.click('From'); await u.click('me@own.example'); await until(async () => !(await page.isVisible('#nfrom')) && await line(), 'our row for our address'); assert.ok(!(await page.isVisible('#nsend')));
+  await page.evaluate(() => { document.querySelector('#nfrom').style.display = ''; }); await poke(); await until(async () => !(await page.isVisible('#nfrom')), 'hidden again');
+  await page.screenshot({ path: path.join(shots, 'compose-one-from.png') });
+  await u.click('me@own.example'); await u.click('you@gmail.com'); await until(async () => await page.isVisible('#nfrom') && !(await line()) && await page.isVisible('#nsend'), 'Gmail’s row is back');
 });
 await step('menu lists addresses; choosing one hides and blocks native Send', async () => {
   u = await gmailPage(); await u.click('you@gmail.com'); await page.screenshot({ path: path.join(shots, 'compose-menu.png') });
