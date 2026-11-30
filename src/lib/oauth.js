@@ -10,6 +10,8 @@ export async function returnUri(issuer) {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(issuer)));
   return `${RETURN_URI}/${b64url(d.slice(0, 9))}`;
 }
+/** The client ID administrators are asked to use, so nobody has to type one. */
+export const CLIENT_ID = 'sendfromgmail';
 const WANTED = ['openid', 'email', 'profile', 'offline_access', 'urn:ietf:params:oauth:scope:mail'];
 
 const isLocal = (u) => u.hostname === 'localhost' || u.hostname === '127.0.0.1';
@@ -83,7 +85,7 @@ export function origins(m) {
 const scopesFor = (m) => (Array.isArray(m.scopes_supported) ? WANTED.filter((s) => m.scopes_supported.includes(s)) : WANTED).join(' ');
 
 export async function register(m, fetchFn = (...a) => fetch(...a)) {
-  const refused = (why) => new JmapError('client', `This provider does not register apps by itself${why ? ` (${why})` : ''}. Ask its administrator for a client ID, or use an app password.`);
+  const refused = (why) => new JmapError('client', `${new URL(m.issuer).host} has not been set up for Sendfromgmail${why ? ` (${why})` : ''}. Ask its administrator to add it, or use an app password.`);
   if (!m.registration_endpoint) throw refused('');
   const res = await http(fetchFn, m.registration_endpoint, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -93,6 +95,23 @@ export async function register(m, fetchFn = (...a) => fetch(...a)) {
   if (!res.ok || typeof r?.client_id !== 'string') throw refused('');
   if (r.client_secret) throw refused('it requires a secret');
   return r.client_id;
+}
+
+/** Whether an administrator already added CLIENT_ID. Asks with a code that cannot work, so nothing is granted. */
+export async function hasClient(m, fetchFn = (...a) => fetch(...a)) {
+  if (m.authorization_response_iss_parameter_supported !== true) return false; // begin() would refuse it
+  const body = { grant_type: 'authorization_code', code: 'probe', client_id: CLIENT_ID, redirect_uri: RETURN_URI, code_verifier: random(32) };
+  const res = await http(fetchFn, m.token_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: new URLSearchParams(body).toString() });
+  const r = await json(res);
+  if (badOrigin(res, r)) throw originRefused(m.token_endpoint);
+  return r?.error === 'invalid_grant';
+}
+/** Gives the client to sign in with: registered automatically, or the one an administrator added. */
+export async function findClient(m, fetchFn = (...a) => fetch(...a)) {
+  try { return { clientId: await register(m, fetchFn), registered: true }; } catch (e) {
+    if (e.kind !== 'client' || !(await hasClient(m, fetchFn))) throw e;
+    return { clientId: CLIENT_ID, registered: false };
+  }
 }
 
 /** Creates one sign-in attempt. Keep `pending` private; open `url` in a tab. */
@@ -120,10 +139,15 @@ export function readReturn(pending, params) {
   return params.get('code');
 }
 
+// Keycloak refuses token requests from origins its client does not list.
+const badOrigin = (res, r) => res.status === 403 && /invalid origin/i.test(`${r?.error} ${r?.error_description}`);
+const originRefused = (url) => new JmapError('auth', `${new URL(url).host} does not accept this extension yet. Ask its administrator to add ${globalThis.location?.origin || 'the extension'} to the web origins of the Sendfromgmail client.`);
+
 async function tokenCall(m, body, fetchFn) {
   const res = await http(fetchFn, m.token_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: new URLSearchParams(body).toString() });
   const r = await json(res);
   if (res.ok && typeof r?.access_token === 'string') return r;
+  if (badOrigin(res, r)) throw originRefused(m.token_endpoint);
   if (['invalid_grant', 'invalid_client', 'unauthorized_client'].includes(r?.error)) throw new JmapError('expired', 'Your sign-in has ended. Open settings and sign in again.');
   if (res.status >= 500 || res.status === 429 || !r) throw new JmapError('network', 'The sign-in service is not answering. Try again.');
   throw new JmapError('auth', `The provider refused the sign-in${r.error ? ` (${String(r.error).slice(0, 60)})` : ''}.`);

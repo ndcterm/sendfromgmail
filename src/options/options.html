@@ -18,8 +18,8 @@
       <div class="actions"><button class="main" name="go">Continue</button><button type="button" class="plain" id="fastmail">I use Fastmail</button><button type="button" class="plain" data-cancel hidden>Cancel</button></div>
     </div>
     <div data-step="choose" hidden>
-      <p class="lead">Sign in with your mail provider. Sendfromgmail never sees your password. The provider may describe this as full access to mail, because most have no send-only choice.</p>
-      <details><summary>Advanced</summary><label class="field"><span>Client ID</span><input name="clientId" autocapitalize="off" spellcheck="false" autocomplete="off"></label><p class="hint">Only if your administrator gave you one. Its return address is <code>http://127.0.0.1/sendfromgmail</code>.</p></details>
+      <p class="lead">Sendfromgmail never sees your password. Your provider may call this full access to mail, because most have no send-only choice.</p>
+      <details id="own-client" hidden><summary>I have a client ID</summary><label class="field"><span>Client ID</span><input name="clientId" autocapitalize="off" spellcheck="false" autocomplete="off"></label><p class="hint">Only if your administrator gave you one. Its return address is <code>http://127.0.0.1/sendfromgmail</code>.</p></details>
       <div class="actions"><button class="main" name="signin"></button><button type="button" class="plain" id="use-password">Use an app password</button><button type="button" class="plain" data-back>Back</button></div>
     </div>
     <div data-step="waiting" hidden>

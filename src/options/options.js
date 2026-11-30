@@ -80,7 +80,7 @@ async function guarded(work, retry) {
       }, (err) => showError(err.message));
     } else {
       showError(e.message);
-      if (e.kind === 'client') $('#connect details').open = true;
+      if (e.kind === 'client') $('#own-client').hidden = false;
     }
   } finally { busy(false); }
 }
@@ -112,6 +112,7 @@ function start(server) {
   try { url = new URL(/^[a-z]+:\/\//i.test(bare) ? bare : 'https://' + bare); } catch { return showError('Enter an email address or a server, such as mail.example.com.'); }
   if (url.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(url.hostname)) return showError('The server address must use https.');
   flow = { server, email, origins: [url.origin] };
+  $('#own-client').hidden = true; f.clientId.value = ''; // it belongs to one provider
   return request(flow.origins).then((ok) => (ok ? guarded(discover) : showError('Sendfromgmail needs access to your mail server to send.')), (e) => showError(e.message));
 }
 function signIn() {
@@ -139,7 +140,7 @@ async function watch(id) {
     await new Promise((x) => setTimeout(x, 600));
   }
 }
-async function done() { form.reset(); shape(); flow = {}; adding = false; step('find'); await render(); }
+async function done() { form.reset(); $('#own-client').hidden = true; shape(); flow = {}; adding = false; step('find'); await render(); }
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();

@@ -26,7 +26,11 @@ const server = http.createServer(async (req, res) => {
   if (u0.pathname === '/reg') { const r = JSON.parse(body); oa.reg = r; res.statusCode = 201; return json({ client_id: 'dyn-1' }); }
   if (u0.pathname === '/login' && req.method === 'GET') { oa.req = Object.fromEntries(u0.searchParams); res.setHeader('Content-Type', 'text/html'); return res.end('<form method="post" action="/login"><button id="allow">Allow</button></form><form method="post" action="/login?no=1"><button id="deny">Deny</button></form>'); }
   if (u0.pathname === '/login') { const back = new URL(oa.req.redirect_uri); back.search = new URLSearchParams({ ...(u0.searchParams.get('no') ? { error: 'access_denied' } : { code: 'c1' }), state: oa.req.state, iss: `${authOrigin()}/realms/r` }); res.writeHead(302, { Location: back.href }); return res.end(); }
-  if (u0.pathname === '/token') { const p = form(); oa.tokens.push(p.grant_type);
+  if (u0.pathname === '/token') { const p = form();
+    if (p.client_id === 'sendfromgmail' && !oa.known) { res.statusCode = 401; return json({ error: 'invalid_client' }); }
+    if (oa.badOrigin) { res.statusCode = 403; return json({ error: 'Invalid origin' }); }
+    if (p.code === 'probe') { res.statusCode = 400; return json({ error: 'invalid_grant' }); }
+    oa.tokens.push(p.grant_type);
     if (p.grant_type === 'authorization_code') { const ok = p.code === 'c1' && p.redirect_uri === oa.req.redirect_uri && createHash('sha256').update(p.code_verifier).digest('base64url') === oa.req.code_challenge; if (!ok) { res.statusCode = 400; return json({ error: 'invalid_grant' }); } }
     else if (p.refresh_token !== oa.refresh) { res.statusCode = 400; return json({ error: 'invalid_grant' }); }
     oa.n++; oa.access = 'at' + oa.n; oa.refresh = 'rt' + oa.n; return json({ access_token: oa.access, refresh_token: oa.refresh, token_type: 'Bearer', expires_in: oa.life }); }
@@ -169,8 +173,12 @@ await step('sign-in: an ended sign-in says so; removing revokes', async () => {
   const keep = oa.refresh; oa.refresh = 'gone'; oa.access = 'gone'; await opt.click('.conn button:has-text("Check")'); await until(async () => /sign-in has ended/.test(await opt.textContent('.conn small')), 'ended');
   oa.refresh = keep; await remove(); assert.deepEqual(oa.revoked, [keep]);
 });
-await step('sign-in: no registration asks for a client ID; a wrong issuer is refused', async () => {
-  oa.noReg = true; await toSignIn(); await opt.click('[name=signin]'); await until(async () => /client ID/.test(await opt.textContent('.error')), 'client id'); assert.ok(await opt.isVisible('[name=clientId]')); await opt.screenshot({ path: path.join(shots, 'signin-client.png') });
+await step('sign-in: without registration, the administrator’s client is found; otherwise a client ID can be given; a wrong issuer is refused', async () => {
+  oa.noReg = true; await toSignIn(); await opt.click('[name=signin]'); await until(async () => /has not been set up/.test(await opt.textContent('.error')), 'not set up'); assert.ok(await opt.isVisible('#own-client')); await opt.click('#own-client summary'); await opt.screenshot({ path: path.join(shots, 'signin-client.png') });
+  oa.known = oa.badOrigin = true; await opt.click('[name=signin]'); await until(async () => /does not accept this extension/.test(await opt.textContent('.error')), 'origin'); oa.badOrigin = false;
+  await opt.click('[data-step=choose] [data-back]'); await toSignIn(); assert.ok(!(await opt.isVisible('#own-client')));
+  const auto = await signInTab(); assert.equal(oa.req.client_id, 'sendfromgmail'); assert.equal(oa.req.redirect_uri, 'http://127.0.0.1/sendfromgmail'); await auto.click('#allow'); await opt.waitForSelector('#addresses li'); await remove(); oa.known = false;
+  await toSignIn(); await opt.click('[name=signin]'); await until(async () => /has not been set up/.test(await opt.textContent('.error')), 'not set up again'); await opt.click('#own-client summary').catch(() => {}); if (!(await opt.isVisible('[name=clientId]'))) await opt.click('#own-client summary');
   oa.wrongIssuer = true; await opt.click('[name=signin]'); await until(async () => /could not be read/.test(await opt.textContent('.error')), 'issuer'); oa.wrongIssuer = false;
   await opt.fill('[name=clientId]', 'given'); const tab = await signInTab(); assert.equal(oa.req.client_id, 'given'); await tab.click('#allow'); await opt.waitForSelector('#addresses li'); oa.noReg = false;
   await opt.fill('input[placeholder="you@wild.example"]', 'any@wild.example'); await opt.click('#addresses button'); await until(async () => await opt.locator('#addresses li').count() === 4, 'wildcard address'); await opt.selectOption('#undo', '0');

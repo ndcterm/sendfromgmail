@@ -40,8 +40,9 @@ mobile apps, scheduled send, confidential mode, contact sync.
    its sign-in service (RFC 9728). With none, an app password is asked for.
 2. The person approves access to that service's origin. The issuer must match
    its metadata exactly, and PKCE (S256) is required.
-3. Each install registers itself (RFC 7591), or uses a client ID from an
-   administrator. There is no shared secret.
+3. Each install registers itself (RFC 7591). Where that is refused, it asks the token
+   endpoint, with a code that cannot work, whether a `sendfromgmail` client exists and
+   uses it. A person can also enter a client ID from an administrator. There is no shared secret.
 4. The return address starts `http://127.0.0.1/sendfromgmail`, the form for native
    apps (RFC 8252). Some servers refuse extension addresses. A session redirect
    rule sends it to the extension's own page before any connection is made, where

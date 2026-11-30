@@ -128,8 +128,9 @@ Sign-in needs your server's metadata to name an OAuth provider that supports PKC
 Stalwart's own accounts work without setup where automatic registration is allowed.
 If accounts live elsewhere, such as Keycloak, add a **public** client there with PKCE
 S256, the exact return address `http://127.0.0.1/sendfromgmail`, the audience and
-claims your mail server expects, and `offline_access` as an optional scope. People
-enter its client ID under **Advanced**.
+claims your mail server expects, and `offline_access` as an optional scope. Name it
+`sendfromgmail` and nobody has to enter a client ID. Add the extension's origin,
+`chrome-extension://ofpcejddfbgdhejahfndppepbmlnlpcp`, to its web origins.
 
 ## If Gmail changes
 

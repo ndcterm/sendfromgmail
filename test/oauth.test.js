@@ -52,3 +52,12 @@ test('renewal keeps the old refresh token when no new one is given, and tells en
   await assert.rejects(oauth.renew(auth, on({}, 503)), (e) => e.kind === 'network');
   await assert.rejects(oauth.renew(auth, async () => { throw new TypeError('x'); }), (e) => e.kind === 'network');
 });
+test('client: registers where allowed, else finds the one an administrator added, else says so', async () => {
+  const m = { ...meta, authorization_response_iss_parameter_supported: true }, reg = { ...m, registration_endpoint: 'https://id.example/reg' };
+  const on = (token, status) => net({ 'https://id.example/reg': () => res({ error: 'x' }, { status: 403 }), [m.token_endpoint]: () => res(token, { status }) });
+  assert.deepEqual(await oauth.findClient(reg, net({ 'https://id.example/reg': { client_id: 'dyn' } })), { clientId: 'dyn', registered: true });
+  for (const x of [m, reg]) assert.deepEqual(await oauth.findClient(x, on({ error: 'invalid_grant' }, 400)), { clientId: 'sendfromgmail', registered: false });
+  await assert.rejects(oauth.findClient(reg, on({ error: 'invalid_client' }, 401)), (e) => e.kind === 'client');
+  await assert.rejects(oauth.findClient(reg, on({ error: 'Invalid origin' }, 403)), /web origins/);
+  const noIss = on({ error: 'invalid_grant' }, 400); await assert.rejects(oauth.findClient(meta, noIss), (e) => e.kind === 'client'); assert.equal(noIss.seen.length, 0);
+});

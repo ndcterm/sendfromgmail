@@ -216,7 +216,8 @@ const settingsApi = {
     const meta = await oauth.metadata(issuer);
     for (const o of oauth.origins(meta)) if (!list.includes(o)) throw new JmapError('origin', `Sign-in also uses ${o}`, { origin: o, url: o });
     const given = clientId?.trim();
-    const { pending, url } = await oauth.begin(meta, given || await oauth.register(meta), { registered: !given });
+    const client = given ? { clientId: given, registered: false } : await oauth.findClient(meta);
+    const { pending, url } = await oauth.begin(meta, client.clientId, { registered: client.registered });
     const id = crypto.randomUUID();
     const { issuer: iss, token_endpoint, revocation_endpoint } = meta;
     await session.remove('signInResult');
