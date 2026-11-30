@@ -113,11 +113,14 @@ Please report security problems [privately](SECURITY.md).
 | MIME, comparison, send jobs, OAuth | Unit tests |
 | The packaged extension | Chromium with a Gmail test page, a fake JMAP server and a fake OAuth provider |
 | Stalwart 0.15.5 and 1.0.0 | Real sending, refusals, and one delivery after a lost and repeated request |
-| OAuth | Stalwart 1.0.0 with automatic registration, and Keycloak in front of Stalwart |
+| OAuth | Stalwart 1.0.0 with automatic registration, and Keycloak in front of Stalwart. The packaged extension's search for an administrator's client has run against Keycloak |
 | Live Gmail, November 2026 | The extension's code driven by a test harness: new messages, a reply, attachments, inline images, Undo, the Gmail copy |
 
-Not yet tested: the packaged extension and the From line on live Gmail, Firefox, Fastmail,
-Cyrus, the smallest compose window, and Gmail languages other than English (no text is matched).
+The packaged extension's From line has been checked on live Gmail in new messages, in the
+small compose window and on its own page, including switching to a Gmail address and back.
+
+Not yet tested: sending from the packaged extension on live Gmail, its From line in replies,
+Firefox, Fastmail, Cyrus, and Gmail languages other than English (no text is matched).
 
     npm test                                   # no install needed, Node 22 or later
     npm install && npx playwright-core install chromium
@@ -131,7 +134,9 @@ If accounts live elsewhere, such as Keycloak, add a **public** client there with
 S256, the exact return address `http://127.0.0.1/sendfromgmail`, the audience and
 claims your mail server expects, and `offline_access` as an optional scope. Name it
 `sendfromgmail` and nobody has to enter a client ID. Add the extension's origin,
-`chrome-extension://ofpcejddfbgdhejahfndppepbmlnlpcp`, to its web origins.
+`chrome-extension://ofpcejddfbgdhejahfndppepbmlnlpcp`, to its web origins. The extension asks
+the token endpoint whether that client exists, using a code that cannot work, so a failed
+attempt may appear in the provider's log.
 
 ## If Gmail changes
 

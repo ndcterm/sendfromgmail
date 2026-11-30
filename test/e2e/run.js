@@ -86,6 +86,8 @@ await ctx.route('https://mail.google.com/**', async (route) => {
   route.fulfill({ contentType: 'application/force-download', body: `MIME-Version: 1.0\r\nDate: Sat, 28 Nov 2026 12:00:00 -0500\r\nMessage-ID: <old@mail.gmail.com>\r\nIn-Reply-To: <o@x>\r\nReferences: <o@x>\r\nBcc: quiet@b.example\r\nSubject: Hello\r\nFrom: You <you@gmail.com>\r\nTo: friend@a.example\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n${html}\r\n` });
 });
 
+// Pictures are for people to look at. Chromium sometimes cannot take one, which is not a failure of the extension.
+const shot = (p, name, fullPage = false) => p.screenshot({ path: path.join(shots, name), fullPage }).catch((e) => console.log(`     (no ${name}: ${e.message.split('\n')[0]})`));
 let passed = 0;
 const step = async (name, fn) => { try { await fn(); passed++; console.log('ok   ' + name); } catch (e) { console.log('FAIL ' + name + '\n' + e.stack); await page?.screenshot({ path: path.join(shots, 'fail.png') }).catch(() => {}); await ctx.close(); server.close(); process.exit(1); } };
 const until = async (fn, what, ms = 15000) => { const end = Date.now() + ms; for (;;) { if (await fn()) return; if (Date.now() > end) throw new Error('timed out: ' + what); await new Promise((r) => setTimeout(r, 100)); } };
@@ -97,7 +99,7 @@ page = opt;
 
 await step('settings: wrong password is explained', async () => {
   await opt.goto(`chrome-extension://${id}/src/options/options.html`);
-  await opt.waitForSelector('#connect:not([hidden])'); await opt.screenshot({ path: path.join(shots, 'settings-empty.png'), fullPage: true });
+  await opt.waitForSelector('#connect:not([hidden])'); await shot(opt, 'settings-empty.png', true);
   oa.off = true; await opt.fill('#connect [name=server]', origin); await opt.click('[name=go]'); await opt.waitForSelector('[data-step=password]:not([hidden])'); oa.off = false;
   await opt.fill('[name=username]', 'me'); await opt.fill('[name=secret]', 'nope'); await opt.click('[name=connect]');
   await until(async () => /did not accept/.test(await opt.textContent('.error')), 'error text');
@@ -106,8 +108,8 @@ await step('settings: connect and list addresses', async () => {
   await opt.fill('[name=secret]', 'pass'); await opt.click('[name=connect]'); await opt.waitForSelector('#addresses li');
   assert.equal(await opt.locator('#addresses li').count(), 3);
   await opt.fill('input[placeholder="you@wild.example"]', 'any@wild.example'); await opt.click('#addresses button'); await until(async () => await opt.locator('#addresses li').count() === 4, 'wildcard address');
-  await opt.selectOption('#undo', '0'); await opt.screenshot({ path: path.join(shots, 'settings.png'), fullPage: true });
-  await opt.setViewportSize({ width: 360, height: 740 }); assert.ok(await opt.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll'); await opt.screenshot({ path: path.join(shots, 'settings-phone.png'), fullPage: true });
+  await opt.selectOption('#undo', '0'); await shot(opt, 'settings.png', true);
+  await opt.setViewportSize({ width: 360, height: 740 }); assert.ok(await opt.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll'); await shot(opt, 'settings-phone.png', true);
 });
 
 // Closed shadow roots are opened only in this test, through the DevTools protocol.
@@ -146,7 +148,7 @@ const remove = async () => { opt.once('dialog', (d) => d.accept()); await opt.cl
 const toSignIn = async () => { await opt.fill('#connect [name=server]', origin); await opt.click('[name=go]'); await opt.waitForSelector('[data-step=choose]:not([hidden])'); };
 const signInTab = async () => { const [tab] = await Promise.all([ctx.waitForEvent('page'), opt.click('[name=signin]')]); await tab.waitForSelector('#allow'); return tab; };
 await step('sign-in: names the provider, and Deny is explained', async () => {
-  await remove(); await opt.setViewportSize({ width: 1000, height: 720 }); await toSignIn(); assert.match(await opt.textContent('[name=signin]'), /^Sign in at localhost:/); await opt.screenshot({ path: path.join(shots, 'signin.png') });
+  await remove(); await opt.setViewportSize({ width: 1000, height: 720 }); await toSignIn(); assert.match(await opt.textContent('[name=signin]'), /^Sign in at localhost:/); await shot(opt, 'signin.png');
   const tab = await signInTab(); assert.equal(oa.reg.redirect_uris[0], oa.req.redirect_uri); assert.match(oa.reg.redirect_uris[0], /^http:\/\/127\.0\.0\.1\/sendfromgmail\/[\w-]{12}$/); await tab.click('#deny');
   await until(async () => /cancelled/.test(await opt.textContent('.error')), 'cancelled'); assert.equal(oa.tokens.length, 0); await tab.close().catch(() => {});
 });
@@ -174,7 +176,7 @@ await step('sign-in: an ended sign-in says so; removing revokes', async () => {
   oa.refresh = keep; await remove(); assert.deepEqual(oa.revoked, [keep]);
 });
 await step('sign-in: without registration, the administrator’s client is found; otherwise a client ID can be given; a wrong issuer is refused', async () => {
-  oa.noReg = true; await toSignIn(); await opt.click('[name=signin]'); await until(async () => /has not been set up/.test(await opt.textContent('.error')), 'not set up'); assert.ok(await opt.isVisible('#own-client')); await opt.click('#own-client summary'); await opt.screenshot({ path: path.join(shots, 'signin-client.png') });
+  oa.noReg = true; await toSignIn(); await opt.click('[name=signin]'); await until(async () => /has not been set up/.test(await opt.textContent('.error')), 'not set up'); assert.ok(await opt.isVisible('#own-client')); await opt.click('#own-client summary'); await shot(opt, 'signin-client.png');
   oa.known = oa.badOrigin = true; await opt.click('[name=signin]'); await until(async () => /does not accept this extension/.test(await opt.textContent('.error')), 'origin'); oa.badOrigin = false;
   await opt.click('[data-step=choose] [data-back]'); await toSignIn(); assert.ok(!(await opt.isVisible('#own-client')));
   const auto = await signInTab(); assert.equal(oa.req.client_id, 'sendfromgmail'); assert.equal(oa.req.redirect_uri, 'http://127.0.0.1/sendfromgmail'); await auto.click('#allow'); await opt.waitForSelector('#addresses li'); await remove(); oa.known = false;
@@ -188,7 +190,7 @@ await step('settings: the server decides which new addresses are allowed', async
   await opt.fill('#new [name=email]', 'new@own.example'); await opt.click('#new button'); await until(async () => await opt.locator('#addresses li').count() === 5, 'added');
 });
 await step('Gmail address: native Send is untouched', async () => {
-  await gmailPage(); await page.click('#nsend'); assert.ok(await value('native') > 0); await page.screenshot({ path: path.join(shots, 'compose-gmail.png') });
+  await gmailPage(); await page.click('#nsend'); assert.ok(await value('native') > 0); await shot(page, 'compose-gmail.png');
 });
 let u;
 await step('the From line sits above the recipients, and switches between addresses', async () => {
@@ -198,7 +200,7 @@ await step('the From line sits above the recipients, and switches between addres
     const now = /<?(\S+@\S+?)>?(?: |$)/.exec((await u.texts()).split(' | ').find((t) => /@/.test(t)))[1];
     await u.click(now); await u.click(pick); await until(async () => shown.test(await u.texts()), pick); assert.ok(!(await page.isVisible('#nsend')));
   }
-  assert.doesNotMatch(await u.buttons(), /Choose|any@wild.*any@wild/s); await page.screenshot({ path: path.join(shots, 'compose-fromline.png') });
+  assert.doesNotMatch(await u.buttons(), /Choose|any@wild.*any@wild/s); await shot(page, 'compose-fromline.png');
   await page.evaluate(() => { document.querySelector('form').style.display = 'none'; }); await until(async () => /any@wild\.example/.test(await u.buttons(true)), 'address on the chip when the header is folded');
   await page.evaluate(() => { document.querySelector('form').style.display = ''; document.querySelector('form > [data-sendfromgmail]').remove(); }); await until(async () => await at() === 'fX', 'put back when Gmail rebuilds the header');
   await u.click('any@wild.example'); await u.click('you@gmail.com'); await until(() => page.isVisible('#nsend'), 'Gmail again');
@@ -210,14 +212,14 @@ await step('only one From row shows when Gmail has its own', async () => {
   await until(async () => await page.isVisible('#nfrom') && !(await line()), 'Gmail’s own row while Gmail sends');
   await u.click('From'); await u.click('me@own.example'); await until(async () => !(await page.isVisible('#nfrom')) && await line(), 'our row for our address'); assert.ok(!(await page.isVisible('#nsend')));
   await page.evaluate(() => { document.querySelector('#nfrom').style.display = ''; }); await poke(); await until(async () => !(await page.isVisible('#nfrom')), 'hidden again');
-  await page.screenshot({ path: path.join(shots, 'compose-one-from.png') });
+  await shot(page, 'compose-one-from.png');
   await u.click('me@own.example'); await u.click('you@gmail.com'); await until(async () => await page.isVisible('#nfrom') && !(await line()) && await page.isVisible('#nsend'), 'Gmail’s row is back');
 });
 await step('menu lists addresses; choosing one hides and blocks native Send', async () => {
-  u = await gmailPage(); await u.click('you@gmail.com'); await page.screenshot({ path: path.join(shots, 'compose-menu.png') });
+  u = await gmailPage(); await u.click('you@gmail.com'); await shot(page, 'compose-menu.png');
   const t = await u.texts(); assert.match(t, /any@wild\.example/); assert.doesNotMatch(t, /\*@/);
   await u.click('me@own.example'); await until(async () => !(await page.isVisible('#nsend')), 'native hidden');
-  await page.screenshot({ path: path.join(shots, 'compose-address.png') });
+  await shot(page, 'compose-address.png');
   await page.evaluate(() => document.getElementById('nsend').click()); assert.equal(await value('native'), 0);
 });
 await step('Ctrl+Enter sends through JMAP with latest edit, and discards the draft', async () => {
@@ -227,7 +229,7 @@ await step('Ctrl+Enter sends through JMAP with latest edit, and discards the dra
   assert.equal(jmap.submissions.length, 1); const m = jmap.uploads.at(-1);
   assert.match(m, /plus latest edit/); assert.match(m, /^From: "?Me Person"? <me@own\.example>/m); assert.match(m, /In-Reply-To: <o@x>/); assert.doesNotMatch(m, /quiet@|old@mail|you@gmail/);
   assert.deepEqual(jmap.submissions[0].envelope.rcptTo.map((r) => r.email), ['friend@a.example', 'quiet@b.example', 'you+sent@gmail.com']);
-  await until(async () => /Sent from me@own\.example/.test(await u.texts()), 'toast'); await page.screenshot({ path: path.join(shots, 'sent.png') });
+  await until(async () => /Sent from me@own\.example/.test(await u.texts()), 'toast'); await shot(page, 'sent.png');
 });
 await step('a sent draft is not sent again; choice was remembered', async () => {
   u = await gmailPage(); await until(async () => /me@own\.example/.test(await u.texts()), 'remembered'); await u.click('Send');
@@ -236,7 +238,7 @@ await step('a sent draft is not sent again; choice was remembered', async () => 
 await step('a stale draft is refused', async () => {
   await setDraft('#msg-a:r222'); await page.evaluate(() => { window.frozen = true; });
   await page.click('.ed'); await page.keyboard.type('never saved'); await u.click('Send');
-  await until(async () => /does not match/.test(await u.texts()), 'mismatch', 60000); assert.equal(jmap.submissions.length, 1); await page.screenshot({ path: path.join(shots, 'stale.png') });
+  await until(async () => /does not match/.test(await u.texts()), 'mismatch', 60000); assert.equal(jmap.submissions.length, 1); await shot(page, 'stale.png');
 });
 await step('server refusal is explained and the draft stays', async () => {
   jmap.mode = 'refuse'; await setDraft('#msg-a:r333'); await page.evaluate(() => { window.frozen = false; }); await u.click('Send');
@@ -244,7 +246,7 @@ await step('server refusal is explained and the draft stays', async () => {
 });
 await step('Undo stops the send', async () => {
   await opt.setViewportSize({ width: 1000, height: 720 }); await opt.selectOption('#undo', '5'); await page.bringToFront(); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await new Promise((r) => setTimeout(r, 400)); await u.click('Send'); await until(async () => /Sending in/.test(await u.texts()), 'countdown'); await page.screenshot({ path: path.join(shots, 'undo.png') }); await u.click('Undo');
+  await new Promise((r) => setTimeout(r, 400)); await u.click('Send'); await until(async () => /Sending in/.test(await u.texts()), 'countdown'); await shot(page, 'undo.png'); await u.click('Undo');
   await new Promise((r) => setTimeout(r, 6000)); assert.equal(jmap.submissions.length, 1);
 });
 await step('an edit during the countdown stops the send', async () => {
@@ -265,7 +267,7 @@ await step('replies start from the address the message was sent to', async () =>
   u = await gmailPage(); await until(async () => /team@own\.example/.test(await u.texts()), 'matched address');
 });
 await step('a warning appears when Gmail’s Send controls cannot be found', async () => {
-  await page.evaluate(() => document.querySelector('.IZ').remove()); await until(async () => /cannot find Gmail/.test(await u.texts()), 'banner'); await page.screenshot({ path: path.join(shots, 'warning.png') });
+  await page.evaluate(() => document.querySelector('.IZ').remove()); await until(async () => /cannot find Gmail/.test(await u.texts()), 'banner'); await shot(page, 'warning.png');
 });
 await step('removing the chosen address does not hand the message to Gmail', async () => {
   u = await gmailPage(); await until(async () => /team@own\.example/.test(await u.texts()), 'matched address');
