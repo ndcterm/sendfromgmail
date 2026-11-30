@@ -18,8 +18,9 @@ Send button and sends through a **JMAP** server you choose.
 
 ## What you need
 
-- Chrome, Edge or another Chromium browser, version 121 or later. The code also
-  targets Firefox 128, which has not been tested.
+- Chrome, Edge or another Chromium browser, version 121 or later. Firefox 128
+  is untested and also needs `"scripts": ["src/background/main.js"]` under `background`
+  in `manifest.json`, which Chrome warns about.
 - A mail server with JMAP **submission**, such as Stalwart, Cyrus or Fastmail.
 - SPF, DKIM and DMARC for your domain on that server, as for any sender.
 

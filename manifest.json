@@ -31,9 +31,6 @@
   ],
   "background": {
     "service_worker": "src/background/main.js",
-    "scripts": [
-      "src/background/main.js"
-    ],
     "type": "module"
   },
   "options_ui": {
