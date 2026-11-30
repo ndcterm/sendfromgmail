@@ -59,7 +59,7 @@ export class JmapClient {
     return u.href;
   }
 
-  async #http(url, init = {}, { timeout = 60000, uncertain = false, refused = null } = {}) {
+  async #http(url, init = {}, { timeout = 60000, uncertain = false, refused = null, onHeaders = null } = {}) {
     const target = this.#allowed(url);
     const token = this.token ? await this.token(refused) : null;
     const authorization = token ? `Bearer ${token}` : authHeader(this.c.auth);
@@ -80,10 +80,11 @@ export class JmapClient {
       throw new JmapError('origin', `The server redirected to ${u.origin}`, { origin: u.origin, url: u.href });
     }
     // 401 means the request was not carried out, so it is safe to renew and repeat it once.
-    if (res.status === 401 && token && !refused) return this.#http(url, init, { timeout, uncertain, refused: token });
+    if (res.status === 401 && token && !refused) return this.#http(url, init, { timeout, uncertain, refused: token, onHeaders });
     if (res.status === 401 || res.status === 403) throw new JmapError('auth', 'The server did not accept the sign-in details.');
     if (res.status === 413) throw new JmapError('refused', 'The message is larger than the server allows.');
     if (!res.ok) throw new JmapError(uncertain && (res.status === 408 || res.status >= 500) ? 'unknown' : 'network', `The mail server answered with error ${res.status}.`);
+    onHeaders?.(res.headers);
     try { return await res.json(); } catch {
       throw new JmapError(uncertain ? 'unknown' : 'unsupported', 'The server did not give a JMAP answer. Check the address.');
     }
@@ -91,7 +92,9 @@ export class JmapClient {
 
   async session() {
     if (this.s) return this.s;
-    const raw = await this.#http(this.c.sessionUrl, {}, { timeout: 20000 });
+    let more = null;
+    let raw = await this.#http(this.c.sessionUrl, {}, { timeout: 20000, onHeaders: (h) => { more = h?.get?.('sendfromgmail-session'); } });
+    if (more) raw = await this.#fuller(more) || raw;
     if (!raw?.apiUrl || !raw.accounts || !raw.capabilities) throw new JmapError('unsupported', 'This address is not a JMAP server.');
     if (!raw.capabilities[SUBMISSION]) throw new JmapError('unsupported', 'This server has JMAP but does not offer sending (submission).');
     this.s = { ...raw, base: this.c.sessionUrl };
@@ -99,6 +102,18 @@ export class JmapClient {
     this.#allowed(raw.apiUrl);
     this.#allowed(raw.uploadUrl.replace(/\{accountId\}/g, 'x'));
     return this.s;
+  }
+
+  /** A server can name a fuller session on its own origin, such as one that adds shared mailboxes. */
+  async #fuller(address) {
+    const u = new URL(address, this.c.sessionUrl);
+    if (u.origin !== new URL(this.c.sessionUrl).origin) return null;
+    try {
+      const s = await this.#http(u.href, {}, { timeout: 20000 });
+      if (s?.apiUrl && s.accounts && s.capabilities?.[SUBMISSION]) return s;
+    } catch (e) { if (e.kind === 'auth' || e.kind === 'expired') throw e; }
+    this.partial = true; // the person's own addresses still work
+    return null;
   }
 
   async call(methodCalls, opts = {}) {
@@ -127,6 +142,7 @@ export class JmapClient {
       try { [{ list }] = await this.call([['Identity/get', { accountId, ids: null }, '0']]); } catch (e) { if (e.kind === 'refused') continue; throw e; }
       for (const i of list) out.push({ accountId, accountName: a.name, identityId: i.id, email: i.email, name: i.name || '', replyTo: i.replyTo || [] });
     }
+    out.partial = this.partial === true;
     return out;
   }
 
@@ -142,6 +158,8 @@ export class JmapClient {
   }
 
   async mailboxes(accountId) {
+    const s = await this.session();
+    if (this.partial && !s.accounts[accountId]?.accountCapabilities?.[SUBMISSION]) throw new JmapError('network', 'Sending from shared mailboxes is not available right now. Try again in a few minutes.');
     const [{ list }] = await this.call([['Mailbox/get', { accountId, ids: null, properties: ['id', 'role'] }, '0']]);
     const find = (role) => list.find((m) => m.role === role)?.id;
     const drafts = find('drafts'), sent = find('sent');

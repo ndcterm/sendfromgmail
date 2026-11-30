@@ -138,6 +138,11 @@ claims your mail server expects, and `offline_access` as an optional scope. Name
 the token endpoint whether that client exists, using a code that cannot work, so a failed
 attempt may appear in the provider's log.
 
+A server can offer more than its plain JMAP session, such as sending from shared mailboxes
+that its own rules do not allow. If the session answer carries a `Sendfromgmail-Session`
+header naming another JMAP session on the same origin, that one is used. If it is down,
+people can still send from their own addresses.
+
 ## If Gmail changes
 
 Everything that knows Gmail's page is in [`src/content/gmail.js`](src/content/gmail.js),

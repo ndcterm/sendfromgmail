@@ -285,7 +285,9 @@ function mergeAddresses(d, connectionId, found) {
     const prev = old.find((a) => !a.custom && a.accountId === f.accountId && a.identityId === f.identityId);
     return { ...f, connectionId, id: prev?.id || crypto.randomUUID(), enabled: prev ? prev.enabled : !f.email.startsWith('*@'), name: prev?.name || f.name };
   });
-  const custom = old.filter((a) => a.custom && found.some((f) => f.identityId === a.identityId && f.accountId === a.accountId));
+  // While the server's fuller session is unavailable, addresses from other accounts are kept.
+  if (found.partial) next.push(...old.filter((a) => !a.custom && !found.some((f) => f.accountId === a.accountId)));
+  const custom = old.filter((a) => a.custom && next.some((f) => !f.custom && f.identityId === a.identityId && f.accountId === a.accountId));
   d.addresses = [...d.addresses.filter((a) => a.connectionId !== connectionId), ...next, ...custom];
   if (d.settings.defaultAddress && !d.addresses.some((a) => a.id === d.settings.defaultAddress)) d.settings.defaultAddress = '';
 }

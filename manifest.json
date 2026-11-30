@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtzEbIDQ4hiovNhLQaDcyvzWF+8dPikUgBXxZXsK3Fw6c4NYJ1ug79ZbUJlXQScNPgGS+kZv+aek3iDL4IH9qJJunfsp08ZuYkvSRN/lFleclZlaVwVItsmPekpdurVb2sZZXM+BlCVZI6kBedFyHFTuli1WOFqcPwboF2C9Oo5rtjoR2ePlYarg09Qcefd2KJwpjLDKB729M4AE8YwQrvyt1uzQ19opr4LuOnpAWKDz+snTOPt7G3QGRdd4mwBO1C5cj4hv11x0su9vztGyyTazJFidON5IQ6kYDPsDmrStmvOOqtUjAr36NmNrDmQMAlyX/EhlJtN17iuvFIJs+BwIDAQAB",
   "name": "Sendfromgmail",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Send from your own address in Gmail, through your JMAP mail server.",
   "minimum_chrome_version": "121",
   "icons": {
