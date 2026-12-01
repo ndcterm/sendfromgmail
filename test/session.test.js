@@ -49,3 +49,10 @@ test('fuller session: when it is down, own addresses work and the rest says so',
     await assert.rejects(client.mailboxes('desk'), (e) => e.kind === 'network' && /shared mailboxes/.test(e.message));
   }
 });
+
+test('adding an address: a refusal is explained', async () => {
+  const fetchFn = async (url) => Response.json(String(url).endsWith('session') ? session(false, `${O}/jmap/`)
+    : { methodResponses: [['Identity/set', { notCreated: { i: { type: 'invalidProperties', description: 'E-mail address not configured for this account.' } } }, '0']] });
+  const client = new JmapClient({ sessionUrl: `${O}/jmap/session`, origins: [O], auth: { type: 'bearer', secret: 'x' } }, fetchFn);
+  await assert.rejects(client.createIdentity('desk@example.com', ''), (e) => e.kind === 'refused' && /does not let you send from desk@example.com/.test(e.message));
+});

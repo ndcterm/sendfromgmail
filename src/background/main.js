@@ -259,8 +259,11 @@ const settingsApi = {
   }),
   async addIdentity({ id, email, name }) {
     if (!isAddress(email)) throw new JmapError('config', 'Enter a full email address.');
-    const { addresses } = await load();
-    if (addresses.some((a) => a.connectionId === id && a.email.toLowerCase() === email.toLowerCase())) throw new JmapError('config', 'This address is already in the list.');
+    const listed = async () => (await load()).addresses.some((a) => a.connectionId === id && a.email.toLowerCase() === email.toLowerCase());
+    if (await listed()) throw new JmapError('config', 'This address is already in the list.');
+    // It may have been given to this account since the last look, as a shared mailbox is.
+    const found = await settingsApi.refresh({ id });
+    if (await listed()) return found;
     await (await clientFor(id)).createIdentity(email, String(name || '').slice(0, 200));
     return settingsApi.refresh({ id });
   },
@@ -305,4 +308,8 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
 });
 
 api.action.onClicked.addListener(() => api.runtime.openOptionsPage());
-api.runtime.onInstalled.addListener(({ reason }) => { if (reason === 'install') api.runtime.openOptionsPage(); });
+api.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === 'install') api.runtime.openOptionsPage();
+  // A new version may be able to find more addresses.
+  if (reason === 'update') load().then(({ connections }) => { for (const id of Object.keys(connections)) settingsApi.refresh({ id }).catch(() => {}); });
+});

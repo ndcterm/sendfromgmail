@@ -187,6 +187,10 @@ await step('sign-in: without registration, the administrator’s client is found
 });
 await step('settings: the server decides which new addresses are allowed', async () => {
   await opt.fill('#new [name=email]', 'x@other.example'); await opt.click('#new button'); await until(async () => /not yours/.test(await opt.textContent('#new .error')), 'refused');
+  // Given to the account since the last look: found, not asked for (the server would refuse to add it).
+  jmap.extra = [{ id: 'i8', email: 'desk@shared.example', name: 'Desk' }];
+  await opt.fill('#new [name=email]', 'desk@shared.example'); await opt.click('#new button'); await until(async () => /desk@shared/.test(await opt.textContent('#addresses')), 'found');
+  jmap.extra = [];
   await opt.fill('#new [name=email]', 'new@own.example'); await opt.click('#new button'); await until(async () => await opt.locator('#addresses li').count() === 5, 'added');
 });
 await step('Gmail address: native Send is untouched', async () => {

@@ -154,6 +154,7 @@ export class JmapClient {
     const [r] = await this.call([['Identity/set', { accountId, create: { i: { email, name } } }, '0']]);
     if (r.created?.i) return;
     const err = r.notCreated?.i || {};
+    if (/not configured for this account/i.test(err.description || '')) throw new JmapError('refused', `Your mail server does not let you send from ${email}. If it is a shared mailbox, ask your administrator for access.`, { type: err.type });
     throw new JmapError('refused', `The server did not add this address${err.description ? `: ${err.description}` : '. It may not belong to your account.'}`, { type: err.type });
   }
 
