@@ -123,3 +123,19 @@ test('characters that would shrink into line breaks are refused', () => {
 });
 test('formatting differences are asked about', () => assert.deepEqual(compare(screen({ html: screen().html.replace(/<\/?b>/g, '') }), summarize(enc(draft))), { stop: [], ask: ['formatting'] }));
 test('fingerprint ignores markup inside attributes and comments', () => assert.equal(fingerprint('<a title="<b>x">hi</a><!-- <i>no -->&lt;ok&gt;').text, 'hi<ok>'));
+
+test('a Drive file box does not count as a picture difference', () => {
+  const link = 'https://drive.google.com/file/d/abc/view?usp=drive_web';
+  const sig = '<div>Best Regards,<br>Shimon<br><img src="https://ci3.googleusercontent.com/logo.png" width="200"></div>';
+  // Editor: the box carries a file icon and a remove button.
+  const screenHtml = `<div dir="ltr">Dear Nelson,<div>Please see the link.</div><div class="gmail_chip gmail_drive_chip" style="width:396px"><a href="${link}" target="_blank"><img src="https://ssl.gstatic.com/docs/doclist/images/mediatype/icon_3_pdf_x16.png"> <span dir="ltr">GOBEYOND.pdf</span></a><img src="//ssl.gstatic.com/ui/v1/icons/common/x_8px.png" style="float:right"></div>${sig}</div>`;
+  // Saved draft: the icon only, drawn differently.
+  const draftHtml = `<div dir="ltr">Dear Nelson,<div>Please see the link.</div><div class="gmail_chip gmail_drive_chip" style="width:396px"><div><a href="${link}" target="_blank"><img src="https://drive-thirdparty.googleusercontent.com/16/type/application/pdf"><span>GOBEYOND.pdf</span></a></div></div>${sig}</div>`;
+  const screen = { to: ['j@x.example'], cc: [], bcc: [], subject: 'Files', html: screenHtml, attachments: [], collapsed: false };
+  const draft = { to: ['j@x.example'], cc: [], bcc: [], subject: 'Files', html: draftHtml, attachments: [] };
+  assert.deepEqual(compare(screen, draft), { stop: [], ask: [] });
+  assert.equal(fingerprint(screenHtml).images, 1);
+  // A picture outside the box still counts, and a different Drive file still stops the send.
+  assert.deepEqual(compare(screen, { ...draft, html: draftHtml.replace(sig, '') }).stop, ['message text', 'images']);
+  assert.deepEqual(compare(screen, { ...draft, html: draftHtml.replace('abc', 'xyz') }).stop, ['links']);
+});

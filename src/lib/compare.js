@@ -18,11 +18,15 @@ export function squash(s) { return s.normalize('NFC').replace(/[\s\u00ad\u200b-\
 const COUNTED = { b: 'b', strong: 'b', i: 'i', em: 'i', u: 'u', s: 's', strike: 's', li: 'li', h1: 'h', h2: 'h', h3: 'h' };
 
 const bare = (s) => s.toLowerCase().replace(/^(mailto:|https?:\/\/)/, '').replace(/\/$/, '');
+/** Gmail's Drive file box: its icon pictures differ between the editor and the saved draft. */
+const CHIP = /\bclass\s*=\s*["']?[^"'>]*\bgmail_(?:drive_)?chip\b/i;
+const CHROME = /\bsrc\s*=\s*["']?(?:https?:)?\/\/ssl\.gstatic\.com\/(?:docs|ui)\//i;
+
 const plain = (href, shown) => /^(mailto:|https?:)/i.test(href) && shown !== '' && bare(href) === bare(shown);
 
 /** Text, links, image count and formatting counts of an HTML fragment. */
 export function fingerprint(html, { stopAtQuote = false } = {}) {
-  let text = '', images = 0, skip = '', quote = false, anchor = null;
+  let text = '', images = 0, skip = '', quote = false, anchor = null, chip = null;
   const links = [], tags = {};
   for (const m of html.matchAll(/<!--[\s\S]*?-->|<(\/?)([a-z][\w-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>|([^<]+|<)/gi)) {
     const [all, close, rawTag, attrs, chunk] = m;
@@ -30,6 +34,8 @@ export function fingerprint(html, { stopAtQuote = false } = {}) {
     if (!rawTag) continue;
     const tag = rawTag.toLowerCase();
     if (skip) { if (close && tag === skip) skip = ''; continue; }
+    if (chip && tag === chip.tag) chip.depth += close ? -1 : 1;
+    if (chip && !chip.depth) chip = null;
     if (close) {
       // Gmail links visible addresses and URLs by itself; those say nothing new.
       if (tag === 'a' && anchor) { if (!plain(anchor.href, squash(decodeEntities(text.slice(anchor.at))))) links.push(anchor.href); anchor = null; }
@@ -37,7 +43,9 @@ export function fingerprint(html, { stopAtQuote = false } = {}) {
     }
     if (/^(style|script|head|title)$/.test(tag)) { skip = tag; continue; }
     if (/\bclass\s*=\s*["']?[^"'>]*\bgmail_quote/i.test(attrs)) { quote = true; if (stopAtQuote) break; }
-    if (tag === 'img') images++;
+    if (!chip && CHIP.test(attrs) && !/^(img|br|hr|input)$/.test(tag)) chip = { tag, depth: 1 };
+    // Drive boxes are compared by their link; Gmail's own icons are not the sender's pictures.
+    if (tag === 'img' && !chip && !CHROME.test(attrs)) images++;
     if (tag === 'a') { const h = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs); if (h) anchor = { href: decodeEntities(h[1] ?? h[2] ?? h[3]).replace(/\/$/, ''), at: text.length }; }
     if (COUNTED[tag]) tags[COUNTED[tag]] = (tags[COUNTED[tag]] || 0) + 1;
   }
