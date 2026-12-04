@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "server": {
+      "title": "Mail server",
+      "description": "Email address or JMAP server filled in on the settings page until someone connects, such as mail.example.com.",
+      "type": "string"
+    }
+  }
+}

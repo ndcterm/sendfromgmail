@@ -13,10 +13,19 @@ function el(tag, props = {}, ...kids) {
   e.append(...kids.filter(Boolean)); return e;
 }
 
-let adding = false;
+let adding = false, preset = null;
+/** Server an administrator set in policy (chrome.storage.managed), or ''. */
+async function managedServer() {
+  try { const { server } = await api.storage.managed.get('server'); return typeof server === 'string' ? server.trim() : ''; }
+  catch { return ''; } // no policy, or a browser without managed storage
+}
 async function render() {
   const { connections, addresses, settings } = await ask('all');
   const none = !connections.length;
+  if (preset === null) preset = await managedServer();
+  const prefill = none && preset && !f.server.value;
+  if (prefill) { f.server.value = preset; f.go.focus(); }
+  $('#preset').hidden = !(none && preset && f.server.value === preset);
   form.hidden = !(none || adding); $('#add').hidden = none || adding; $('[data-cancel]').hidden = none;
   $('#s-addresses').hidden = none; $('#s-sending').hidden = none;
   $('#connections').replaceChildren(...connections.map((c) => {

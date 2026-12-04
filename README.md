@@ -138,6 +138,12 @@ claims your mail server expects, and `offline_access` as an optional scope. Name
 the token endpoint whether that client exists, using a code that cannot work, so a failed
 attempt may appear in the provider's log.
 
+To fill in the server for everyone, set the extension's managed policy `server`, such as
+`mail.example.com` (schema: [`src/managed_schema.json`](src/managed_schema.json)). In Chrome on
+Linux, a file in `/etc/opt/chrome/policies/managed/` can carry
+`{"3rdparty": {"extensions": {"EXTENSION_ID": {"server": "mail.example.com"}}}}`. The settings page
+shows it until someone connects; people still sign in themselves.
+
 A server can offer more than its plain JMAP session, such as sending from shared mailboxes
 that its own rules do not allow. If the session answer carries a `Sendfromgmail-Session`
 header naming another JMAP session on the same origin, that one is used. If it is down,
